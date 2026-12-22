@@ -12,8 +12,8 @@ Status keys: DONE = verified against stated gate; STARTED = not yet fully verifi
 | 07 | Progression | XP, level, rewards ledger and streak tests | STARTED |
 | 08 | Investigation | Derived nodes, manual layout, blank board, completion sync | STARTED |
 | 09 | Calendar + recovery | Fixed/locked/protected time never moved, deadline failure visible | STARTED |
-| 10 | Notes | Lightweight notes and links, persistent | NEXT |
-| 11 | External island | Native window, drag/restore above taskbar, monitor tests | NEXT |
+| 10 | Notes | Lightweight notes and links, persistent | STARTED |
+| 11 | External island | Native window, drag/restore above taskbar, monitor tests | STARTED |
 | 12 | Global capture | Shortcut works outside app, avoids conflicts | NEXT |
 | 13 | Focus | Countdown, stopwatch, Pomodoro, pause/resume | NEXT |
 | 14 | Desktop integration | Tray/startup/reminders controls validated | NEXT |
@@ -23,7 +23,7 @@ Status keys: DONE = verified against stated gate; STARTED = not yet fully verifi
 ## Gate discipline
 No status changes without tests/observed evidence. Unit checks, production build and browser QA per change; native tests on Windows. Use feature branches and migrations, review small commits, secrets never committed. Start with local-only prototype; add dedicated project accounts before cloud. Do not modify Huddl.
 ## First next action
-Native shell and SQLite v1 persistence/export were verified by the owner. Slice 04 is started with Slice edit/delete and real personal Loaves/Crumbs. Directed prerequisites, grouped Loaf movement, automatic campaign completion and basic daily/weekly recurrence are implemented in schema v5. Owner reported v5 working fine. Loaf management and initial Brain Dump/Inbox are implemented in schema v6. Deadline-time capture and reusable recipe previews/templates are implemented in schema v7. Owner approved the initial XP/streak rule and local progression is implemented in schema v9. Calendar planning has begun with an assisted local preview. Next verify the native profile, review the calendar proposal with the owner, then persist approved sessions and commitments with undo/recovery; remaining progression features are still pending.
+The owner verified native archive functionality and V0 publication; the public v0.0.1-preview.1 release remains on schema v11. Slice 10 is underway with local linked notes and additive SQLite v12 migration. Owner requested proceeding to Slice 11 and publishing V0.1. The native island and notes are now implemented; ordinary Windows profile verification is pending before Slice 12 (global capture). Unfinished earlier progression/calendar refinements remain tracked below.
 
 ## Windows foundation checkpoint — 21 December 2026
 **Result: BLOCKED — native gate not passed.** Slice 01 and 03 remain STARTED; Slice 02 must not begin until native launch and shell/persistence smoke tests pass. No additional implementation, dependency version changes, artwork changes, data migration, AI, cloud or social work performed.
@@ -207,3 +207,16 @@ Next verification: from the project directory in a regular Windows PowerShell (n
 - Verified: Svelte check 0 errors/warnings; 58/58 frontend tests; 6/6 Rust tests including v10 migration, preference restart and export; production frontend and real-pointer Edge smoke passed including automatic hide, restore, re-archive, reload, reopening and layout preservation.
 - Windows friends preview workflow builds a standalone unsigned x64 release executable on GitHub-hosted Windows, runs checks/tests, creates a SHA-256 manifest and publishes a prerelease. Repository remains private; no user data or secrets are bundled, tester access is controlled by the owner. Actual release publication needs a successful GitHub workflow run.
 - Offline native debug build succeeded and replaced loaf.exe after the owner closed the app. Ordinary-profile migration and archive interaction remain to be owner-tested.
+
+### Linked notes (Slice 10) - 22 December 2026
+- Added searchable Notes workspace, creation/editing/deletion, safe lightweight Markdown preview, optional links to real Loaves, Slices and Crumbs, and pinned draggable field notes on Investigation Board. Right-click blank canvas to create a positioned note; notes can also be created from case details. Dashed associations are distinct from dependencies; visual unlink is not case unlink. Archived-only linked notes stay accessible in Notes. No notes generate XP, consume calendar effort or contribute to campaign completion. No artwork or dependency changes.
+- SQLite v12 adds an ordered note table without rewriting prior data; repository snapshot validation, target cleanup, note graph cleanup and local export are covered. Markdown references are selectable text, not live external links; rich editing and attachments are deferred.
+- Automated verification: Svelte check 0 errors/warnings; frontend 61/61 tests; Rust 7/7 including v11 migration, restart/export and rejected invalid links; static production build passed. Native ordinary-profile validation remains pending.
+- Extended isolated Edge smoke passed end to end, including safe Preview, search by linked case, pin/drag/link, right-click creation, persisted note and placement, unlink and deletion without changes to task records. Two earlier runs failed in the pre-existing calendar test fixture (no free slot for the selected independent task); the subsequent run passed without production scheduler changes. Native debug build compiled but Windows denied replacing loaf.exe (OS error 5); retry after closing the existing app.
+- Owner closed Loaf and the offline standalone Tauri debug rebuild succeeded, replacing `src-tauri/target/debug/loaf.exe`. Ordinary Windows profile still needs note creation, drag, link, and close/reopen verification; export before migration and keep the public V0 release unchanged.
+
+### External island and V0.1 - 22 December 2026
+- Separate optional native always-on-top companion shows current/next approved calendar session or actionable due case. Drag handle, reset, hide, open main/case and capture use native commands; main remains sole SQLite owner. Saved work-area-clamped monitor placement; title and session updates via in-memory projection. No new dependency, schema or artwork changes. No auto-show, global hotkey, independent timer, tray or startup yet.
+- Svelte check 0 errors/warnings; 63/63 frontend tests; 8/8 Rust tests including monitor clamping and v12 notes migration. Static build and isolated Edge smoke passed (including mocked island bridge, dark appearance, actions and no workspace initialization in island). Native multi-monitor/DPI, focus, stacking, window lifecycle and normal profile note migration still require owner testing.
+- Application version 0.1.0, GitHub workflow targets V0.1 prerelease `v0.1.0-preview.1` with unsigned standalone x64 binary and SHA-256. Published V0 is preserved; V0.1 downloadable assets depend on successful GitHub workflow.
+- Owner closed Loaf; offline native debug build completed. Local executable now uses version 0.1.0. Normal-profile launch and island interaction remain pending.

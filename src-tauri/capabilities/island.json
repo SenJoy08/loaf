@@ -1,0 +1,1 @@
+{"identifier":"island","description":"Island read-only projection and fixed window actions","windows":["island"],"permissions":["allow-island-read","allow-island-action"]}

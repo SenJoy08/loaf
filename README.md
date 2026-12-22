@@ -2,7 +2,7 @@
 
 **Big goals. Small slices.** Loaf is a local-first productivity workspace that turns campaigns into a cozy noir detective board. Plan work visually, investigate your tasks, and earn progression by completing real work.
 
-**Current checkpoint:** Windows desktop development preview (0.0.1, SQLite schema v11; 22 December 2026). This is an early development build, not a signed installer or a production release.
+**Current checkpoint:** Windows desktop development preview (0.1.0, SQLite schema v12; 22 December 2026). This is an early development build, not a signed installer or a production release.
 
 ## What works today
 
@@ -13,13 +13,15 @@
 - **Calendar:** assisted seven-day plans, saved availability and commitments, approve/undo, locked sessions, Fix My Day recovery, and an hourly grid with real pointer dragging and shared date/time pickers.
 - **Recurring Slices:** independent daily or weekly tasks that create their next occurrence only when completed.
 - **Agency progression:** earned XP, difficulty, fixed reward sharing between Slices and Crumbs, levels, ranks, and daily streaks; completion/reopening is tracked without duplicate rewards.
+- **Notes:** searchable local field notes with lightweight Markdown, links to Loaves/Slices/Crumbs, and optional draggable Investigation Board cards. Notes are not scheduled or rewarded.
+- **Desktop island:** optional always-on-top Windows companion, current/next approved session or due case, drag, reset, hide, open case and quick capture in the main window.
 - **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export. No account, AI, cloud or social service is required.
 
 ## Windows tester preview
 
-The [GitHub Releases page](https://github.com/SenJoy08/loaf/releases) is the distribution point once the Windows preview workflow succeeds. Download **loaf-windows-x64.exe** and optionally compare its SHA-256 with SHA256SUMS.txt. The standalone executable requires Windows 10/11 x64 and Microsoft Edge WebView2. It is unsigned, so Windows may warn about the publisher; verify the source and checksum before running. No developer tools are needed on a machine with WebView2. The repository is private; invited testers need repository access to download from GitHub. No user workspace data is included.
+The [GitHub Releases page](https://github.com/SenJoy08/loaf/releases) contains the public [V0 prerelease](https://github.com/SenJoy08/loaf/releases/tag/v0.0.1-preview.1) (schema v11; does not include the newer local notes checkpoint). Download **loaf-windows-x64.exe** and optionally compare its SHA-256 with SHA256SUMS.txt. The standalone executable requires Windows 10/11 x64 and Microsoft Edge WebView2. It is unsigned, so Windows may warn about the publisher; verify the source and checksum before running. No developer tools are needed on a machine with WebView2. The repository and V0 prerelease are public. No user workspace data is included.
 
-The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.0.1-preview.2. The first prerelease is not considered published until the workflow succeeds.
+The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.1.0-preview.2. V0 remains unchanged. V0.1 uses tag `v0.1.0-preview.1` and includes linked notes and the external island; release assets are available after its workflow succeeds.
 
 ## Run locally on Windows
 
@@ -43,7 +45,7 @@ npm run tauri -- build --debug --no-bundle
 .\src-tauri\target\debug\loaf.exe
 ```
 
-Close previous Loaf builds before launching. Do not use older builds after the database migrates to v11. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
+Close previous Loaf builds before launching. Do not use older builds after the database migrates to v12. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
 
 For a **browser-only development preview**:
 
@@ -118,6 +120,6 @@ npm run build
 node tests/edge_board_smoke.mjs
 ```
 
-Calendar cards open their task on click or show actions on right-click. Drag a saved flexible card across Agenda days to retain its time, or use the Hourly grid to change the time in 15-minute increments; lock and validation rules still apply. Scroll the Hour/Minute/AM-PM wheels to pick a time; choose dates from the miniature month calendar. Native ordinary-profile v11 restart, progression/calendar persistence and export still require owner verification. Automatic background recovery, session-level work tracking, recurring calendar commitments, focus timer, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
+Calendar cards open their task on click or show actions on right-click. Drag a saved flexible card across Agenda days to retain its time, or use the Hourly grid to change the time in 15-minute increments; lock and validation rules still apply. Scroll the Hour/Minute/AM-PM wheels to pick a time; choose dates from the miniature month calendar. The owner confirmed the v11 desktop archive and V0 preview; the new v12 notes migration and ordinary-profile restart still require owner verification. V0.1’s island opens from the Island button; close it via × or close the main application. Native monitor/DPI, focus and always-on-top behavior need manual Windows verification. Automatic background recovery, session-level work tracking, recurring calendar commitments, focus timer, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
 
 See [ROADMAP.md](docs/ROADMAP.md) for the full chronological development and test record. The approved artwork and product decisions are retained. No public redistribution license has been specified.

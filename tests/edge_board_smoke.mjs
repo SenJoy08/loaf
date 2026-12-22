@@ -233,7 +233,7 @@ try{
  await input('.planner .settings-grid section:first-child .fields > :nth-child(2) input','23:59');
  await input('.planner .settings-grid section:first-child input[type=number]','120');
  await textButton('Preview plan');await textButton('Approve plan');await settled();await wait('!!JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar');
- const lockId=await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;return s.calendar.sessions.find(x=>!s.dependencies?.some(([a,b])=>b===x.taskId&&!s.workspace.tasks.find(t=>t.id===a)?.completed)).id})()');
+ const lockId=await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;return s.calendar.sessions.find(x=>s.workspace.tasks.find(t=>t.id===x.taskId)?.title!=="Independent"&&!s.dependencies?.some(([a,b])=>b===x.taskId&&!s.workspace.tasks.find(t=>t.id===a)?.completed)).id})()');
  async function rightClickSession(id){
   const point=await js('(()=>{const e=document.querySelector(\'[data-session-id="'+id+'"]\');e.scrollIntoView({block:"center",inline:"nearest"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
   await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'right',clickCount:1,...point});
@@ -250,6 +250,7 @@ try{
  await rightClickSession(lockId);await wait('document.querySelector(".session-menu").textContent.includes("Unlock")');
  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
  const dragInfo=await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;const task=s.workspace.tasks.find(t=>t.title==="Independent"&&!t.completed);const block=s.calendar.sessions.find(x=>x.taskId===task?.id&&!x.locked);if(!block)return null;const d=new Date(block.start*60000),minute=d.getHours()*60+d.getMinutes();for(const track of Array.from(document.querySelectorAll(".calendar-day")).reverse()){const date=track.dataset.day;if(date===block.day)continue;const start=new Date(date+"T00:00:00").getTime()/60000+minute,end=start+block.end-block.start;const others=s.calendar.sessions.filter(x=>x.id!==block.id);if(start>Date.now()/60000&&others.filter(x=>x.day===date).reduce((n,x)=>n+x.end-x.start,0)+end-start<=120&&!others.some(x=>x.start<end+25&&x.end>start-25))return {id:block.id,date,start,minute};}return null})()');
+ if(!dragInfo)console.log('Calendar drag fixture',await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;return {tasks:s.workspace.tasks.map(t=>({title:t.title,id:t.id,completed:t.completed,due:t.dueDate})),sessions:s.calendar.sessions,days:Array.from(document.querySelectorAll(".calendar-day")).map(t=>t.dataset.day)}})()'));
  assert.ok(dragInfo,'Need a free slot for an independent task');
  async function pointerDrag(points){
   await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...points.from});
@@ -266,6 +267,45 @@ try{
  await call('Page.reload');await wait('!!document.querySelector(".root-folder")');
  assert.ok(await js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.some(s=>s.id==="'+dragInfo.id+'"&&s.start==='+targetStart+')'));
  if(process.env.LOAF_GRID_SCREENSHOT)await writeFile(process.env.LOAF_GRID_SCREENSHOT,Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64"));
+ // Notes are independent of task progression and survive placement/restart.
+ const readSnapshot=()=>js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot');
+ const notesBefore=await readSnapshot();
+ await click('[aria-label="Notes"]');await textButton('+ New note');
+ await input('[aria-label="Note title"]','QA field research');
+ await input('[aria-label="Note body"]','# Findings\n**Important** <img src=x onerror=alert(1)>\n[Reference](https://example.com)');
+ const linkedId=notesBefore.workspace.tasks.find(t=>t.title==='Independent').id;
+ await input('[aria-label="Link to case"]',linkedId);await textButton('Link case');
+ await click('.note-editor input[type=checkbox]');await textButton('Preview');
+ assert.equal(await js('document.querySelector(".preview strong").textContent'),'Important');
+ assert.equal(await js('document.querySelectorAll(".preview img").length'),0);
+ assert.ok(await js('document.querySelector(".preview").textContent.includes("https://example.com")'));
+ await textButton('Save note');await settled();await wait('!!document.querySelector(".note-sheet")');
+ const note= (await readSnapshot()).notes.find(n=>n.title==='QA field research');assert.ok(note.pinned);assert.deepEqual(note.targets,[linkedId]);
+ assert.deepEqual((await readSnapshot()).workspace,notesBefore.workspace);
+ await input('[aria-label="Search notes"]','no matching text');await wait('!document.querySelector(".note-sheet")');
+ await input('[aria-label="Search notes"]','Independent');await wait('!!document.querySelector(".note-sheet")');
+ await click('[aria-label="Investigation Board"]');await input('.loaf-filter','');await wait('!!document.querySelector(".note-card")');
+ await click('[aria-label="Fit board to view"]');await wait('!!document.querySelector(".note-thread")');
+ await writeFile(path.join(os.tmpdir(),'loaf-notes-board-qa.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+ const noteDrag=await js('(()=>{const r=document.querySelector(".note-handle").getBoundingClientRect();return {from:{x:r.x+r.width/2,y:r.y+r.height/2},to:{x:r.x+r.width/2+35,y:r.y+r.height/2+30}}})()');
+ await pointerDrag(noteDrag);await settled();
+ await wait('!!JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.all['+JSON.stringify(note.id)+']');
+ const notePosition=(await readSnapshot()).all[note.id];
+ await contextAction('+ New Note');await input('[aria-label="Note title"]','QA board note');await textButton('Save note');await settled();
+ await call('Page.reload');await wait('!!document.querySelector(".root-folder")');await click('[aria-label="Notes"]');
+ await click('[aria-label="Open note QA field research"]');await click('[aria-label="Unlink Independent"]');await textButton('Save note');await settled();
+ assert.deepEqual((await readSnapshot()).notes.find(n=>n.id===note.id).targets,[]);
+ assert.deepEqual((await readSnapshot()).all[note.id],notePosition);
+ await click('[aria-label="Open note QA board note"]');await textButton('Delete note');await textButton('Confirm delete');await settled();
+ assert.equal((await readSnapshot()).notes.length,1);
+ assert.deepEqual((await readSnapshot()).workspace,notesBefore.workspace);
+ // Exercise island's separate query entry and read-only bridge via isolated mock.
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:`window.__islandCalls=[];window.__TAURI__={core:{invoke:async(cmd,args)=>{window.__islandCalls.push({cmd,args});if(cmd==='island_read')return {theme:'dark',available:true,card:{id:'test-case',title:'Island test case',label:'In session',start:Math.floor(Date.now()/60000),end:Math.floor(Date.now()/60000)+25}};if(cmd==='island_action')return;throw new Error('Unexpected island command '+cmd)}}};`});
+ await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/?island=1'});await wait('document.querySelector(".island.dark")?.textContent.includes("Island test case")');
+ assert.equal(await js('document.querySelectorAll(".app").length'),0);
+ await textButton('View case');await textButton('+ Slice');await click('[aria-label="Reset island position"]');await click('[aria-label="Hide island"]');
+ assert.deepEqual(await js('window.__islandCalls.filter(x=>x.cmd==="island_action").map(x=>x.args.action)'),['inspect','capture','reset','hide']);
+ assert.ok(await js('window.__islandCalls.every(x=>["island_read","island_action"].includes(x.cmd))'));
  assert.deepEqual(errors,[]);
- console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera, assisted calendar approval/undo, context-menu lock/recovery/restart, date and wheel controls, real pointer Agenda and Hourly grid drag/reload.');
+ console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera, assisted calendar approval/undo, context-menu lock/recovery/restart, date and wheel controls, real pointer Agenda and Hourly grid drag/reload; note creation, Markdown safety, links, search, pointer drag, restart and deletion.');
 }catch(e){console.error(e);process.exitCode=1;}finally{try{ws?.close()}catch{};browser?.kill();server.close();}

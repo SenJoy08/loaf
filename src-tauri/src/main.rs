@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod repository;
+mod island;
 use repository::{Snapshot, Stored};
 use std::{fs, path::PathBuf};
 use tauri::Manager;
@@ -78,11 +79,14 @@ fn export_workspace(window: tauri::WebviewWindow) -> Result<String, String> {
 }
 fn main() {
     tauri::Builder::default()
+        .manage(island::Island::default())
+        .on_window_event(island::window_event)
         .invoke_handler(tauri::generate_handler![
             load_workspace,
             initialize_workspace,
             save_workspace,
-            export_workspace
+            export_workspace,
+            island::island_show, island::island_publish, island::island_read, island::island_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running Loaf");

@@ -259,6 +259,17 @@ impl CalendarState {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct Note {
+    id: String,
+    title: String,
+    body: String,
+    created_at: String,
+    updated_at: String,
+    targets: Vec<String>,
+    pinned: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     workspace: Workspace,
     today: BTreeMap<String, Point>,
@@ -276,6 +287,8 @@ pub struct Snapshot {
     progression: Option<Progression>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar: Option<CalendarState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<Note>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Stored {
@@ -318,6 +331,16 @@ impl Snapshot {
                 || l.created_at.is_empty()
             {
                 return Err("Invalid or duplicate Loaf".into());
+            }
+        }
+        let mut note_ids = BTreeSet::new();
+        for n in &self.notes {
+            if n.id.is_empty() || n.id.starts_with('@') || ids.contains(&n.id) || loaf_ids.contains(&n.id)
+                || !note_ids.insert(&n.id) || n.title.trim().is_empty() || n.title.encode_utf16().count()>120
+                || n.body.encode_utf16().count()>12000 || n.created_at.is_empty() || n.updated_at.is_empty()
+                || n.targets.iter().collect::<BTreeSet<_>>().len()!=n.targets.len()
+                || n.targets.iter().any(|id|!ids.contains(id)&&!loaf_ids.contains(id)) {
+                return Err("Invalid note or linked case".into());
             }
         }
         for t in &w.tasks {
@@ -497,7 +520,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         1 => {
             tx.execute_batch("ALTER TABLE placement ADD COLUMN absolute INTEGER NOT NULL DEFAULT 0 CHECK(absolute IN (0,1)); PRAGMA user_version=2;").map_err(err)?;
         }
-        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => {}
+        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 => {}
         _ => return Err("Unsupported database schema; existing data has not been changed".into()),
     }
     if version < 3 {
@@ -527,6 +550,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     if version < 10 { tx.execute_batch("CREATE TABLE calendar (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); PRAGMA user_version=10;").map_err(err)?; }
     if version < 11 { tx.execute_batch("ALTER TABLE loaf ADD COLUMN keep_on_board INTEGER CHECK(keep_on_board IN (0,1)); PRAGMA user_version=11;").map_err(err)?; }
+    if version < 12 { tx.execute_batch("CREATE TABLE note (id TEXT PRIMARY KEY NOT NULL, ordering INTEGER NOT NULL UNIQUE, data TEXT NOT NULL); PRAGMA user_version=12;").map_err(err)?; }
     tx.commit().map_err(err)?;
     Ok(conn)
 }
@@ -540,7 +564,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(err)?;
-    if !(1..=11).contains(&version) {
+    if !(1..=12).contains(&version) {
         return Err("Unsupported database schema".into());
     }
 
@@ -693,6 +717,13 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
         None
     };
     let calendar = if version >= 10 { let raw:Option<String> = conn.query_row("SELECT data FROM calendar WHERE id=1",[],|r|r.get(0)).optional().map_err(err)?; raw.map(|x|serde_json::from_str(&x).map_err(err)).transpose()? } else { None };
+    let notes = if version >= 12 {
+        let mut q=conn.prepare("SELECT data FROM note ORDER BY ordering").map_err(err)?;
+        let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(err)?;
+        let mut result=vec![];
+        for row in rows {result.push(serde_json::from_str::<Note>(&row.map_err(err)?).map_err(err)?);}
+        result
+    } else {vec![]};
     let snapshot = Snapshot {
         workspace: Workspace {
             version: 1,
@@ -710,6 +741,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
         recipes,
         progression,
         calendar,
+        notes,
     };
     snapshot.validate()?;
     Ok(Some(Stored { revision, snapshot }))
@@ -730,6 +762,10 @@ fn read_progression(conn: &Connection) -> Result<Option<Progression>> {
 }
 fn replace(tx: &Transaction, revision: i64, s: &Snapshot) -> Result<()> {
     s.validate()?;
+    tx.execute("DELETE FROM note",[]).map_err(err)?;
+    for (i,n) in s.notes.iter().enumerate(){
+        tx.execute("INSERT INTO note VALUES(?1,?2,?3)",params![n.id,i as i64,serde_json::to_string(n).map_err(err)?]).map_err(err)?;
+    }
     if let Some(c) = &s.calendar { tx.execute("INSERT INTO calendar VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[serde_json::to_string(c).map_err(err)?]).map_err(err)?; } else { tx.execute("DELETE FROM calendar",[]).map_err(err)?; }
     if let Some(old) = read_progression(tx)? {
         let next = s.progression.as_ref().ok_or("Cannot discard XP history")?;
@@ -933,7 +969,7 @@ mod tests {
         let original = fixture();
         initialize(&mut c, original.clone(), "{}".into()).unwrap();
         // Recreate the v1 table shape and schema marker, leaving the existing records intact.
-        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE calendar; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
+        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE note; DROP TABLE calendar; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
             .unwrap();
         drop(c);
         assert_eq!(read_existing(&path).unwrap().unwrap().snapshot, original);
@@ -1061,7 +1097,7 @@ mod tests {
         let mut c=open(&path).unwrap();
         let original=fixture();
         initialize(&mut c,original.clone(),"{}".into()).unwrap();
-        c.execute_batch("DROP TABLE calendar; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=9;").unwrap();
+        c.execute_batch("DROP TABLE note; DROP TABLE calendar; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=9;").unwrap();
         drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
@@ -1093,7 +1129,7 @@ mod tests {
         let mut original=fixture();
         original.workspace.loaves.push(Loaf{id:"archive".into(),title:"Closed case".into(),created_at:"2026-12-22".into(),keep_on_board:None});
         initialize(&mut c,original.clone(),"{}".into()).unwrap();
-        c.execute_batch("ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=10;").unwrap();
+        c.execute_batch("DROP TABLE note; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=10;").unwrap();
         drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
@@ -1105,6 +1141,26 @@ mod tests {
         assert_eq!(export(&mut c).unwrap()["data"]["snapshot"]["workspace"]["loaves"][0]["keepOnBoard"],true);
         drop(c);
         let _=std::fs::remove_file(path);
+    }
+    #[test]
+    fn notes_v11_migration_restart_export_and_invalid_target(){
+        let path=std::env::temp_dir().join(format!("loaf-notes-{}-{}.sqlite3",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut c=open(&path).unwrap();
+        let original=fixture();
+        initialize(&mut c,original.clone(),"{}".into()).unwrap();
+        c.execute_batch("DROP TABLE note; PRAGMA user_version=11;").unwrap();
+        drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
+        let mut changed=original.clone();
+        changed.notes.push(Note{id:"n".into(),title:"Case note".into(),body:"**Evidence**".into(),created_at:"2026-12-22".into(),updated_at:"2026-12-22".into(),targets:vec!["a".into()],pinned:true});
+        save(&mut c,1,&changed).unwrap();drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,changed);
+        assert_eq!(export(&mut c).unwrap()["data"]["snapshot"]["notes"][0]["body"],"**Evidence**");
+        let mut invalid=changed.clone();invalid.notes[0].targets.push("missing".into());
+        assert!(save(&mut c,2,&invalid).is_err());assert_eq!(load(&mut c).unwrap().unwrap().snapshot,changed);
+        drop(c);let _=std::fs::remove_file(path);
     }
     #[test]
     fn unknown_schema_is_not_replaced() {

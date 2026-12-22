@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-island-read"
+description = "Enables the island_read command without any pre-configured scope."
+commands.allow = ["island_read"]
+
+[[permission]]
+identifier = "deny-island-read"
+description = "Denies the island_read command without any pre-configured scope."
+commands.deny = ["island_read"]

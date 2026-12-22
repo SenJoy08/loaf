@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {deadlineLabel,type Task, type Dependency} from './tasks';
+  import type {Note} from './notes';
   import { campaignLayout, dependencyThread, fitCampaigns, groupDragOrigins, translateGroup, toggleThread, hasLink, BASKET_NODE, worldPoint, zoomCamera, placeCard, pinVisible, CARD_WIDTH, CARD_HEIGHT, type Placements, type VisualLink, type Point, type BoardGroup } from './board';
 
-  let { tasks, scope, example = false, crumbParents = {}, selected = null, onSelect, onToggle, onCapture, onCaptureAt, initialOffsets, initialLinks, initialHidden = [], rootId = BASKET_NODE, rootTitle, groups, filter = "", onRootSelect, dependencies = [], blockedIds = [], readOnly = false, immersive = false, lastPoint, onRemember, onCreateLoafAt, onRecipeAt, onPositions, onLinks }: {
+  let { tasks, scope, example = false, crumbParents = {}, selected = null, onSelect, onToggle, onCapture, onCaptureAt, initialOffsets, initialLinks, initialHidden = [], rootId = BASKET_NODE, rootTitle, groups, filter = "", onRootSelect, dependencies = [], blockedIds = [], readOnly = false, immersive = false, lastPoint, onRemember, onCreateLoafAt, onRecipeAt, notes=[], onNoteAt, onPositions, onLinks }: {
     immersive?:boolean; lastPoint?:Point; onRemember?:(p:Point)=>void;
     onCreateLoafAt?:(p:Point,positions:Placements)=>void; onRecipeAt?:(p:Point,positions:Placements)=>void;
-    tasks: Task[];
+    tasks: Task[]; notes?:Note[]; onNoteAt?:(p:Point,positions:Placements)=>void;
     scope: 'today' | 'all';
     example?: boolean;
     crumbParents?: Record<string, string>;
@@ -44,7 +45,7 @@
   let allGroups = $derived(groups ?? [{id:rootId,title:rootTitle??(example?'Operation: Finals':'The Bread Basket'),taskIds:tasks.map(t=>t.id)}]);
   let shownGroups = $derived(allGroups.filter(g=>!filter||g.id===filter));
   let layout = $derived(campaignLayout(width, allGroups, offsets, viewHeight, dependencies));
-  let visiblePositions = $derived(Object.fromEntries(tasks.filter(t=>layout.positions[t.id]).map(t=>[t.id,layout.positions[t.id]])));
+  let visiblePositions = $derived(Object.fromEntries([...tasks,...notes].filter(t=>layout.positions[t.id]).map(t=>[t.id,layout.positions[t.id]])));
   let roots = $derived(shownGroups.filter(g=>layout.roots[g.id]).map(g=>({...g,point:layout.roots[g.id],count:g.total??g.taskIds.length,completed:g.completed??tasks.filter(t=>g.taskIds.includes(t.id)&&t.completed).length,closed:g.closed??(example&&g.taskIds.length>0&&tasks.every(t=>t.completed))})));
   
   let nodes = $derived(tasks.filter(t=>layout.positions[t.id]).map((task, index) => {
@@ -61,8 +62,11 @@
     const end = {x:p.x+CARD_WIDTH/2,y:p.y+(crumb?22:2)};
     return {task, index, p, crumb, skipRoot, baseId:parent && parentId ? parentId : groupId, origin, end, dx:end.x-origin.x, dy:end.y-origin.y};
   }));
-  let baseLinks: VisualLink[] = $derived(nodes.filter(n=>!n.skipRoot).map(n=>[n.baseId,n.task.id]));
-  function endpoint(id:string) { return roots.find(r=>r.id===id)?.point??nodes.find(n=>n.task.id===id)?.end; }
+  let noteNodes=$derived(notes.filter(n=>layout.positions[n.id]).map(note=>({note,p:layout.positions[note.id]})));
+  let noteBaseLinks:VisualLink[]=$derived(noteNodes.flatMap(({note})=>note.targets.filter(id=>Boolean(endpoint(id))).map(id=>[id,note.id] as VisualLink)));
+  let baseLinks: VisualLink[] = $derived([...nodes.filter(n=>!n.skipRoot).map(n=>[n.baseId,n.task.id] as VisualLink),...noteBaseLinks]);
+  let noteThreads=$derived(noteBaseLinks.flatMap(([a,b])=>{const from=endpoint(a),to=endpoint(b);return from&&to&&!hasLink(hidden,a,b)?[{a,b,from,to}]:[];}));
+  function endpoint(id:string) { return roots.find(r=>r.id===id)?.point??nodes.find(n=>n.task.id===id)?.end??(visiblePositions[id]?{x:visiblePositions[id].x+CARD_WIDTH/2,y:visiblePositions[id].y+8}:undefined); }
   let directedLinks = $derived(dependencies.flatMap(([a,b])=>{const from=nodes.find(n=>n.task.id===a),to=nodes.find(n=>n.task.id===b);return from&&to?[{a,b,...dependencyThread(from.p,to.p,from.crumb,to.crumb)}]:[];}));
   let visibleLinks = $derived(links.flatMap(([a,b]) => {
     const from=endpoint(a), to=endpoint(b);
@@ -168,7 +172,7 @@
     zoom=next;
   }
   function fitBoard() {
-    const fit=fitCampaigns(width,viewHeight,roots.map(r=>r.point),!tasks.length&&roots.length===1?{"@empty":{x:roots[0].point.x-122,y:roots[0].point.y+100}}:visiblePositions);
+    const fit=fitCampaigns(width,viewHeight,roots.map(r=>r.point),!tasks.length&&!notes.length&&roots.length===1?{"@empty":{x:roots[0].point.x-122,y:roots[0].point.y+100}}:visiblePositions);
     zoom=fit.zoom; camera=fit.camera;
   }
   function panStart(e: PointerEvent) {
@@ -190,14 +194,15 @@
     const p=worldPoint({x:e.clientX-rect.left,y:e.clientY-rect.top},camera,zoom);
     if(readOnly)return;
     onRemember?.(p);
-    menu={x:Math.max(0,Math.min(width-190,e.clientX-rect.left)),y:Math.max(0,Math.min(viewHeight-145,e.clientY-rect.top)),point:p};
+    menu={x:Math.max(0,Math.min(width-190,e.clientX-rect.left)),y:Math.max(0,Math.min(viewHeight-180,e.clientY-rect.top)),point:p};
   }
-  function menuAction(kind:'slice'|'loaf'|'recipe') {
+  function menuAction(kind:'slice'|'loaf'|'recipe'|'note') {
     if(!menu)return;
     const p=menu.point;menu=null;
     const pins=pinVisible(offsets,{...visiblePositions,...Object.fromEntries(roots.map(r=>[r.id,r.point]))});
     if(kind==='slice')onCaptureAt({x:p.x-CARD_WIDTH/2,y:p.y,absolute:true},pins);
     else if(kind==='loaf')onCreateLoafAt?.(p,pins);
+    else if(kind==='note')onNoteAt?.({x:p.x-CARD_WIDTH/2,y:p.y,absolute:true},pins);
     else onRecipeAt?.(p,pins);
   }
   function rememberId(id:string) {
@@ -219,7 +224,7 @@
     camera={x:camera.x+delta[e.key].x,y:camera.y+delta[e.key].y};
   }
   export function beginLink(id:string) {
-    if(readOnly||tasks.length+roots.length<2)return;
+    if(readOnly||tasks.length+notes.length+roots.length<2)return;
     linkMode=true;linkStart=id;linkMessage='Select another card to link or unlink.';
   }
   function selectCard(id: string) {
@@ -261,6 +266,9 @@
         {#each nodes as {task, origin, dx, dy, crumb, baseId, skipRoot} (task.id)}
           {#if !skipRoot && !hasLink(hidden,baseId,task.id)}<div aria-hidden="true" data-from={baseId} data-to={task.id} class={["thread","generated-thread", {"closed-thread": task.completed, "crumb-thread":crumb}]} style:left={origin.x + 'px'} style:top={origin.y + 'px'} style:width={Math.hypot(dx,dy) + 'px'} style:transform={'rotate(' + Math.atan2(dy,dx) + 'rad)'}></div>{/if}
         {/each}
+        {#each noteThreads as link (JSON.stringify([link.a,link.b]))}
+          <div aria-hidden="true" class="thread note-thread" style:left={link.from.x+'px'} style:top={link.from.y+'px'} style:width={Math.hypot(link.to.x-link.from.x,link.to.y-link.from.y)+'px'} style:transform={'rotate('+Math.atan2(link.to.y-link.from.y,link.to.x-link.from.x)+'rad)'}></div>
+        {/each}
         {#each visibleLinks as link (JSON.stringify([link.a,link.b]))}
           <div aria-hidden="true" class="thread visual-thread" style:left={link.from.x+'px'} style:top={link.from.y+'px'} style:width={Math.hypot(link.to.x-link.from.x,link.to.y-link.from.y)+'px'} style:transform={'rotate('+Math.atan2(link.to.y-link.from.y,link.to.x-link.from.x)+'rad)'}></div>
         {/each}
@@ -286,7 +294,13 @@
             </div>
           </article>
         {/each}
-        {#if !tasks.length && roots.length===1}
+        {#each noteNodes as {note,p} (note.id)}
+          <article class={["note-card",{selected:selected===note.id||linkStart===note.id}]} style:left={p.x+'px'} style:top={p.y+'px'} style:width={CARD_WIDTH+'px'} style:z-index={front===note.id?10:4}>
+            <button class="note-handle" aria-label={'Move note '+note.title} title="Drag note" onpointerdown={e=>start(e,note.id)} onpointermove={slide} onpointerup={stop} onpointercancel={stop} onlostpointercapture={stop} onkeydown={e=>nudge(e,note.id)}><span>●</span> FIELD NOTE</button>
+            <button class="note-card-body" aria-label={(linkMode?'Link ':'View note ')+note.title} onclick={()=>selectCard(note.id)}><strong>{note.title}</strong><span>{note.body||'Empty note'}</span><small>{note.targets.length?note.targets.length+' linked case'+(note.targets.length===1?'':'s'):'Unlinked'}</small></button>
+          </article>
+        {/each}
+        {#if !tasks.length && !notes.length && roots.length===1}
           <div class="empty-note" style:left={(roots[0]?.point.x??width/2)+"px"} style:top={((roots[0]?.point.y??119)+100)+"px"}>
             <span class="tape" aria-hidden="true"></span>
             <h3>No leads on the board.</h3>
@@ -308,12 +322,18 @@
       </div>
       {#if linkMessage||storageError}<div class="board-status" role="status">{storageError||linkMessage}{#if linkMode}<button class="tidy" onclick={()=>{linkMode=false;linkStart=null;linkMessage=''}}>Cancel</button>{/if}</div>{/if}
       {#if directedLinks.length}<div class="board-legend">Blue arrows: prerequisites</div>{/if}
-      {#if menu}<div class="context-menu" style:left={menu.x+'px'} style:top={menu.y+'px'}><button onclick={()=>menuAction('slice')}>+ New Slice</button>{#if !example}<button onclick={()=>menuAction('loaf')}>+ New Loaf</button><button onclick={()=>menuAction('recipe')}>Apply Recipe</button>{/if}<button onclick={()=>menu=null}>Cancel</button></div>{/if}
+      {#if menu}<div class="context-menu" style:left={menu.x+'px'} style:top={menu.y+'px'}><button onclick={()=>menuAction('slice')}>+ New Slice</button>{#if !example}<button onclick={()=>menuAction('loaf')}>+ New Loaf</button><button onclick={()=>menuAction('recipe')}>Apply Recipe</button>{#if onNoteAt}<button onclick={()=>menuAction('note')}>+ New Note</button>{/if}{/if}<button onclick={()=>menu=null}>Cancel</button></div>{/if}
     </div>
   </div>
 </div>
 
 <style>
+ .note-card{position:absolute;box-sizing:border-box;background:#f1dfab;color:#503821;border:1px solid #b19161;border-radius:3px;box-shadow:4px 6px 12px #21150755;overflow:hidden;height:192px}
+ .note-card.selected{outline:3px solid #b66541}.note-handle,.note-card-body{font:inherit;color:inherit;background:none;border:none;width:100%;text-align:left;display:block}
+ .note-handle{cursor:grab;touch-action:none;padding:7px 10px;font-size:10px;letter-spacing:.09em;font-weight:800;border-bottom:1px solid #a3845260}.note-handle span{color:#9a3425;font-size:14px;margin-right:5px}
+ .note-card-body{cursor:pointer;padding:10px;display:grid;gap:7px}.note-card-body strong{font:700 16px Georgia,serif;overflow-wrap:anywhere;display:-webkit-box;line-clamp:2;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.note-card-body span{font-size:12px;line-height:1.4;white-space:pre-wrap;display:-webkit-box;line-clamp:3;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.note-card-body small{font-size:10px;color:#765f43}
+ .note-thread{background:transparent;border-top:2px dashed #b7944e;height:1px;opacity:.85}
+
   .board-shell{min-width:0}
   .board-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
   .board-label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -371,7 +391,7 @@
   .visual-thread{height:3px;background:#a43b30;box-shadow:0 1px 2px #3d1b1466;opacity:.92}
   .crumb-thread{height:1.5px;background:#8a6942}
   .evidence.crumb{background:linear-gradient(140deg,#f6dfa1,#e8c77b);border-color:#ae8746;padding:12px 11px 8px;gap:4px}
-  .crumb .case-header{padding-bottom:4px;font-size:9px}.crumb .mugshot{width:61px;height:65px;padding:2px 2px 6px;background:#f9eccb}.crumb .case-title{font-size:14px;line-height:1.18;-webkit-line-clamp:3;line-clamp:3}.crumb .case-footer{padding-top:4px}.crumb .metadata{font-size:10px}.crumb .stamp{font-size:25px;height:55px}
+  .crumb .case-header{padding-bottom:4px;font-size:9px}.crumb .mugshot{width:61px;height:65px;padding:2px 2px 6px;background:#f9eccb}.crumb .case-title{font-size:14px;line-height:1.18;line-clamp:3;-webkit-line-clamp:3;line-clamp:3}.crumb .case-footer{padding-top:4px}.crumb .metadata{font-size:10px}.crumb .stamp{font-size:25px;height:55px}
   
   :global(.dark) .viewport{background-color:#503725;background-image:radial-gradient(ellipse at 48% 38%,#b47b4266,transparent 75%),radial-gradient(ellipse at 14% 33%,#21150d88 .7px,transparent 1.2px),radial-gradient(ellipse at 71% 69%,#b9955b44 .8px,transparent 1.5px),radial-gradient(ellipse at 44% 48%,#30211666 1px,transparent 1.8px),linear-gradient(110deg,#695034,#322315 88%);background-size:100% 100%,7px 9px,11px 7px,13px 11px,100% 100%;background-position:center,var(--pan-x) var(--pan-y),var(--pan-x) var(--pan-y),var(--pan-x) var(--pan-y),center;background-repeat:no-repeat,repeat,repeat,repeat,no-repeat;box-shadow:inset 0 0 90px #140d09a0,inset 0 0 5px #1a100a}
   :global(.dark) .board-frame{border-color:#4d3523;box-shadow:0 0 0 1px #b57e4433,0 12px 35px #0008}
