@@ -2,17 +2,24 @@
 
 **Big goals. Small slices.** Loaf is a local-first productivity workspace that turns campaigns into a cozy noir detective board. Plan work visually, investigate your tasks, and earn progression by completing real work.
 
-**Current checkpoint:** Windows desktop development preview (0.0.1, SQLite schema v9; 22 December 2026). This is an early development build, not a signed installer or a production release.
+**Current checkpoint:** Windows desktop development preview (0.0.1, SQLite schema v11; 22 December 2026). This is an early development build, not a signed installer or a production release.
 
 ## What works today
 
 - **Investigation Board:** full-window cork canvas with paper case files, red threads, prerequisite arrows, light/dark agency themes, and contextual floating controls.
-- **Loaves, Slices and Crumbs:** campaigns, tasks and subtasks; move entire campaigns, organize the Bread Basket, close campaigns automatically when all members are complete, and manage task dependencies.
-- **Brain Dump and Inbox:** deterministic local parsing of dates, deadline times, estimated minutes and campaign tags; uncertain entries are held for review. Undated tasks stay undated until the future scheduler can place them.
+- **Loaves, Slices and Crumbs:** campaigns, tasks and subtasks; move entire campaigns, organize the Bread Basket, archive campaigns automatically when every Slice and Crumb is complete, keep completed campaigns on the grid if desired, and manage task dependencies.
+- **Brain Dump and Inbox:** deterministic local parsing of dates, deadline times, estimated minutes and campaign tags; uncertain entries are held for review. Undated tasks stay undated and are eligible for calendar proposals.
 - **Recipes:** seven built-in templates, reusable custom templates, editable previews, multi-session tasks, and separate prerequisite chains.
+- **Calendar:** assisted seven-day plans, saved availability and commitments, approve/undo, locked sessions, Fix My Day recovery, and an hourly grid with real pointer dragging and shared date/time pickers.
 - **Recurring Slices:** independent daily or weekly tasks that create their next occurrence only when completed.
 - **Agency progression:** earned XP, difficulty, fixed reward sharing between Slices and Crumbs, levels, ranks, and daily streaks; completion/reopening is tracked without duplicate rewards.
 - **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export. No account, AI, cloud or social service is required.
+
+## Windows tester preview
+
+The [GitHub Releases page](https://github.com/SenJoy08/loaf/releases) is the distribution point once the Windows preview workflow succeeds. Download **loaf-windows-x64.exe** and optionally compare its SHA-256 with SHA256SUMS.txt. The standalone executable requires Windows 10/11 x64 and Microsoft Edge WebView2. It is unsigned, so Windows may warn about the publisher; verify the source and checksum before running. No developer tools are needed on a machine with WebView2. The repository is private; invited testers need repository access to download from GitHub. No user workspace data is included.
+
+The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.0.1-preview.2. The first prerelease is not considered published until the workflow succeeds.
 
 ## Run locally on Windows
 
@@ -36,7 +43,7 @@ npm run tauri -- build --debug --no-bundle
 .\src-tauri\target\debug\loaf.exe
 ```
 
-Close previous Loaf builds before launching. Do not use older builds after the database migrates to v9. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
+Close previous Loaf builds before launching. Do not use older builds after the database migrates to v11. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
 
 For a **browser-only development preview**:
 
@@ -59,6 +66,8 @@ Open http://127.0.0.1:1420. Browser data is separate from the native SQLite work
 | Dependencies | Edit prerequisites in the case file; blue arrows enforce completion order |
 | Navigate | Bottom-right zoom, Fit, Arrange and Return to the latest interaction |
 | Capture | Ctrl+K or Brain Dump from the header |
+
+Completed campaigns automatically leave the active grid. Open Archive from the board or sidebar to inspect them, reopen a Slice/Crumb, or choose Keep on grid. A kept campaign can be archived again. Delete Loaf removes only the folder after confirmation; its tasks move to the Bread Basket.
 
 Red decorative threads can be toggled independently of actual membership or prerequisites. Arrange resets visible placements; camera state is session-only.
 
@@ -100,7 +109,7 @@ The initial system awards one XP per estimated minute, adjusted by difficulty (1
 
 ## Verification and next milestones
 
-Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 39/39 frontend tests and 4/4 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches and XP award/reversal/restart.
+Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 58/58 frontend tests and 6/6 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches, XP award/reversal/restart, and calendar approve/undo, locked recovery, restart and real pointer-driven Agenda/hourly grid editing. Shared date and time pickers are available in task capture/edit, recipes and calendar planning.
 
 To repeat the isolated browser smoke with Microsoft Edge installed:
 
@@ -109,6 +118,6 @@ npm run build
 node tests/edge_board_smoke.mjs
 ```
 
-Native ordinary-profile v9 restart, progression persistence and export still require owner verification. The scheduler, calendar auto-placement, focus timer, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
+Calendar cards open their task on click or show actions on right-click. Drag a saved flexible card across Agenda days to retain its time, or use the Hourly grid to change the time in 15-minute increments; lock and validation rules still apply. Scroll the Hour/Minute/AM-PM wheels to pick a time; choose dates from the miniature month calendar. Native ordinary-profile v11 restart, progression/calendar persistence and export still require owner verification. Automatic background recovery, session-level work tracking, recurring calendar commitments, focus timer, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
 
 See [ROADMAP.md](docs/ROADMAP.md) for the full chronological development and test record. The approved artwork and product decisions are retained. No public redistribution license has been specified.

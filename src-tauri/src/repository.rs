@@ -39,6 +39,8 @@ pub struct Loaf {
     id: String,
     title: String,
     created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep_on_board: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Workspace {
@@ -223,6 +225,40 @@ impl Progression {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+struct Availability {
+    start: String, end: String, daily_limit: i64, break_minutes: i64, rest_days: Vec<i64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct Commitment { id: String, title: String, day: String, start: String, end: String, kind: String }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct CalendarSession { id: String, task_id: String, day: String, start: i64, end: i64, locked: bool }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct CalendarState { version: i64, availability: Availability, commitments: Vec<Commitment>, sessions: Vec<CalendarSession> }
+impl CalendarState {
+    fn validate(&self, tasks: &[Task]) -> Result<()> {
+        let a = &self.availability;
+        if self.version != 1 || !valid_time(&a.start) || !valid_time(&a.end) || a.start >= a.end || !(1..=1440).contains(&a.daily_limit) || !(0..=120).contains(&a.break_minutes) || a.rest_days.iter().any(|d| !(0..=6).contains(d)) || a.rest_days.iter().collect::<BTreeSet<_>>().len() != a.rest_days.len() {
+            return Err("Invalid calendar availability".into());
+        }
+        let mut ids = BTreeSet::new();
+        for c in &self.commitments {
+            if c.id.is_empty() || !ids.insert(&c.id) || c.title.trim().is_empty() || c.title.encode_utf16().count()>200 || !valid_date(&c.day) || !valid_time(&c.start) || !valid_time(&c.end) || c.start>=c.end || !matches!(c.kind.as_str(),"fixed"|"protected") {
+                return Err("Invalid calendar commitment".into());
+            }
+        }
+        let mut sessions:Vec<_> = self.sessions.iter().collect();
+        sessions.sort_by_key(|s|s.start);
+        for (i,s) in sessions.iter().enumerate() {
+            if s.id.is_empty() || !ids.insert(&s.id) || !tasks.iter().any(|t|t.id==s.task_id) || !valid_date(&s.day) || !(-144000000..=144000000).contains(&s.start) || !(-144000000..=144000000).contains(&s.end) || s.end<=s.start || s.end-s.start>1440 || (i>0 && sessions[i-1].end>s.start) {
+                return Err("Invalid or overlapping calendar session".into());
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     workspace: Workspace,
     today: BTreeMap<String, Point>,
@@ -238,6 +274,8 @@ pub struct Snapshot {
     recipes: Vec<Recipe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progression: Option<Progression>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar: Option<CalendarState>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Stored {
@@ -269,6 +307,7 @@ impl Snapshot {
         if let Some(p) = &self.progression {
             p.validate(&w.tasks)?;
         }
+        if let Some(c) = &self.calendar { c.validate(&w.tasks)?; }
         let mut loaf_ids = BTreeSet::new();
         for l in &w.loaves {
             if l.id.is_empty()
@@ -458,7 +497,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         1 => {
             tx.execute_batch("ALTER TABLE placement ADD COLUMN absolute INTEGER NOT NULL DEFAULT 0 CHECK(absolute IN (0,1)); PRAGMA user_version=2;").map_err(err)?;
         }
-        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => {}
+        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => {}
         _ => return Err("Unsupported database schema; existing data has not been changed".into()),
     }
     if version < 3 {
@@ -486,6 +525,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     if version < 9 {
         tx.execute_batch("ALTER TABLE task ADD COLUMN difficulty INTEGER CHECK(difficulty BETWEEN 1 AND 10); ALTER TABLE task ADD COLUMN xp_override INTEGER CHECK(xp_override BETWEEN 0 AND 2160); CREATE TABLE progression (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); PRAGMA user_version=9;").map_err(err)?;
     }
+    if version < 10 { tx.execute_batch("CREATE TABLE calendar (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); PRAGMA user_version=10;").map_err(err)?; }
+    if version < 11 { tx.execute_batch("ALTER TABLE loaf ADD COLUMN keep_on_board INTEGER CHECK(keep_on_board IN (0,1)); PRAGMA user_version=11;").map_err(err)?; }
     tx.commit().map_err(err)?;
     Ok(conn)
 }
@@ -499,7 +540,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(err)?;
-    if !(1..=9).contains(&version) {
+    if !(1..=11).contains(&version) {
         return Err("Unsupported database schema".into());
     }
 
@@ -576,7 +617,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
         .map_err(err)?;
     let (loaves, hidden_links) = if version >= 3 {
         let mut q = conn
-            .prepare("SELECT id,title,created_at FROM loaf ORDER BY created_at,id")
+            .prepare(if version>=11 {"SELECT id,title,created_at,keep_on_board FROM loaf ORDER BY created_at,id"} else {"SELECT id,title,created_at,NULL FROM loaf ORDER BY created_at,id"})
             .map_err(err)?;
         let loaves = q
             .query_map([], |r| {
@@ -584,6 +625,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
                     id: r.get(0)?,
                     title: r.get(1)?,
                     created_at: r.get(2)?,
+                    keep_on_board: r.get(3)?,
                 })
             })
             .map_err(err)?
@@ -650,6 +692,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
     } else {
         None
     };
+    let calendar = if version >= 10 { let raw:Option<String> = conn.query_row("SELECT data FROM calendar WHERE id=1",[],|r|r.get(0)).optional().map_err(err)?; raw.map(|x|serde_json::from_str(&x).map_err(err)).transpose()? } else { None };
     let snapshot = Snapshot {
         workspace: Workspace {
             version: 1,
@@ -666,6 +709,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
         inbox,
         recipes,
         progression,
+        calendar,
     };
     snapshot.validate()?;
     Ok(Some(Stored { revision, snapshot }))
@@ -686,6 +730,7 @@ fn read_progression(conn: &Connection) -> Result<Option<Progression>> {
 }
 fn replace(tx: &Transaction, revision: i64, s: &Snapshot) -> Result<()> {
     s.validate()?;
+    if let Some(c) = &s.calendar { tx.execute("INSERT INTO calendar VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[serde_json::to_string(c).map_err(err)?]).map_err(err)?; } else { tx.execute("DELETE FROM calendar",[]).map_err(err)?; }
     if let Some(old) = read_progression(tx)? {
         let next = s.progression.as_ref().ok_or("Cannot discard XP history")?;
         if !next.pools.starts_with(&old.pools) || !next.events.starts_with(&old.events) {
@@ -704,8 +749,8 @@ fn replace(tx: &Transaction, revision: i64, s: &Snapshot) -> Result<()> {
         .map_err(err)?;
     for l in &s.workspace.loaves {
         tx.execute(
-            "INSERT INTO loaf VALUES(?1,?2,?3)",
-            params![l.id, l.title, l.created_at],
+            "INSERT INTO loaf VALUES(?1,?2,?3,?4)",
+            params![l.id, l.title, l.created_at,l.keep_on_board],
         )
         .map_err(err)?;
     }
@@ -888,7 +933,7 @@ mod tests {
         let original = fixture();
         initialize(&mut c, original.clone(), "{}".into()).unwrap();
         // Recreate the v1 table shape and schema marker, leaving the existing records intact.
-        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
+        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE calendar; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
             .unwrap();
         drop(c);
         assert_eq!(read_existing(&path).unwrap().unwrap().snapshot, original);
@@ -899,6 +944,7 @@ mod tests {
             id: "loaf".into(),
             title: "Finals".into(),
             created_at: "2026-12-22".into(),
+            keep_on_board: Some(true),
         });
         changed.workspace.tasks[0].loaf_id = Some("loaf".into());
         changed.workspace.tasks[1].parent_id = Some("a".into());
@@ -1008,6 +1054,57 @@ mod tests {
         invalid.workspace.tasks[1].completed = false;
         assert!(save(&mut c, revision, &invalid).is_err());
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot, next);
+    }
+    #[test]
+    fn calendar_v9_upgrade_restart_and_rollback() {
+        let path = std::env::temp_dir().join(format!("loaf-calendar-{}-{}.sqlite3",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut c=open(&path).unwrap();
+        let original=fixture();
+        initialize(&mut c,original.clone(),"{}".into()).unwrap();
+        c.execute_batch("DROP TABLE calendar; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=9;").unwrap();
+        drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
+        let mut next=original.clone();
+        next.calendar=Some(serde_json::from_value(serde_json::json!({
+          "version":1,"availability":{"start":"09:00","end":"17:00","dailyLimit":120,"breakMinutes":10,"restDays":[0]},
+          "commitments":[{"id":"appointment","title":"Class","day":"2026-12-22","start":"10:00","end":"11:00","kind":"fixed"}],
+          "sessions":[{"id":"session","taskId":"b","day":"2026-12-22","start":29966940,"end":29966965,"locked":true}]
+        })).unwrap());
+        assert_eq!(save(&mut c,1,&next).unwrap(),2);
+        drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,next);
+        assert_eq!(export(&mut c).unwrap()["data"]["snapshot"]["calendar"]["sessions"][0]["locked"],true);
+        let mut invalid=next.clone();
+        let mut duplicate=invalid.calendar.as_ref().unwrap().sessions[0].clone();
+        duplicate.id="collision".into();
+        invalid.calendar.as_mut().unwrap().sessions.push(duplicate);
+        assert!(save(&mut c,2,&invalid).is_err());
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,next);
+        drop(c);
+        let _=std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn archive_preference_v10_roundtrip() {
+        let path=std::env::temp_dir().join(format!("loaf-archive-{}-{}.sqlite3",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut c=open(&path).unwrap();
+        let mut original=fixture();
+        original.workspace.loaves.push(Loaf{id:"archive".into(),title:"Closed case".into(),created_at:"2026-12-22".into(),keep_on_board:None});
+        initialize(&mut c,original.clone(),"{}".into()).unwrap();
+        c.execute_batch("ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=10;").unwrap();
+        drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
+        original.workspace.loaves[0].keep_on_board=Some(true);
+        save(&mut c,1,&original).unwrap();
+        drop(c);
+        let mut c=open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
+        assert_eq!(export(&mut c).unwrap()["data"]["snapshot"]["workspace"]["loaves"][0]["keepOnBoard"],true);
+        drop(c);
+        let _=std::fs::remove_file(path);
     }
     #[test]
     fn unknown_schema_is_not_replaced() {

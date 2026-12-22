@@ -1,0 +1,59 @@
+name: Windows preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/windows-preview.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Unique prerelease tag
+        required: true
+        default: v0.0.1-preview.1
+permissions:
+  contents: write
+concurrency:
+  group: windows-preview
+  cancel-in-progress: false
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Select Windows Rust toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify source
+        run: |
+          npm run check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build standalone Windows executable
+        run: npm run tauri -- build --no-bundle
+      - name: Prepare release files
+        run: |
+          New-Item -ItemType Directory -Force release-files | Out-Null
+          Copy-Item src-tauri/target/release/loaf.exe release-files/loaf-windows-x64.exe
+          $hash = (Get-FileHash release-files/loaf-windows-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  loaf-windows-x64.exe" | Set-Content -Encoding ascii release-files/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loaf-windows-x64
+          path: release-files/
+          if-no-files-found: error
+      - name: Publish unsigned prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || 'v0.0.1-preview.1' }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$') { throw 'Use vX.Y.Z-preview.N' }
+          gh release create $env:RELEASE_TAG release-files/loaf-windows-x64.exe release-files/SHA256SUMS.txt --target $env:GITHUB_SHA --title "Loaf $env:RELEASE_TAG (Windows x64)" --prerelease --notes "Unsigned development preview for Windows 10/11 x64 with Microsoft Edge WebView2. Download loaf-windows-x64.exe and run it. Local SQLite only; no login, cloud or sharing. Existing testers should export local data before upgrading and must not downgrade a migrated database. SHA256SUMS.txt verifies download integrity."
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

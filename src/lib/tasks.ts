@@ -1,6 +1,6 @@
 export type Task = {id:string; title:string; createdAt:string; due:string|null; dueTime?:string; minutes:number|null; completed:boolean; loafId?:string; parentId?:string; repeat?:Repeat; difficulty?:number; xpOverride?:number};
 
-export type Loaf = {id:string; title:string; createdAt:string};
+export type Loaf = {id:string; title:string; createdAt:string; keepOnBoard?:boolean};
 
 export type Workspace = {version:1; tasks:Task[]; theme:'light'|'dark'; pinned:boolean; loaves?:Loaf[]};
 
@@ -82,7 +82,7 @@ export function validateHierarchy(w:Workspace) {
 
   for(const l of loaves) {
 
-    if(!l||typeof l.id!=='string'||!l.id||ids.has(l.id)||typeof l.title!=='string'||!l.title.trim()||l.title.length>200||typeof l.createdAt!=='string'||!l.createdAt) throw new Error('Invalid or duplicate Loaf');
+    if(!l||typeof l.id!=='string'||!l.id||ids.has(l.id)||typeof l.title!=='string'||!l.title.trim()||l.title.length>200||typeof l.createdAt!=='string'||!l.createdAt||(l.keepOnBoard!==undefined&&typeof l.keepOnBoard!=='boolean')) throw new Error('Invalid or duplicate Loaf');
 
     ids.add(l.id);
 
@@ -173,6 +173,10 @@ export function toggleTask(tasks:Task[],edges:Dependency[],id:string):Task[] {
 }
 
 
+
+export function isArchivedLoaf(loaf:Loaf,tasks:Task[]):boolean {
+  return !loaf.keepOnBoard&&campaignProgress(tasks,loaf.id).closed;
+}
 
 export function campaignProgress(tasks:Task[],loafId:string) {
 

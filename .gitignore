@@ -22,3 +22,4 @@ Thumbs.db
 *.pem
 *.key
 __pycache__/
+release-files/

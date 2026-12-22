@@ -107,8 +107,16 @@ try{
  await click('[aria-label="Alpha"]');await textButton('Focus Loaf');await wait('document.querySelectorAll(".root-folder").length===1');
  await click('[aria-label="View Second"]');await textButton('+ Add Crumb');await input('#task-title','Small step');await textButton('Create Crumb');await settled();
  await click('[aria-label="Complete Second"]');await settled();assert.equal(await js('!!document.querySelector(".closed-loaf")'),false);
- await click('[aria-label="Complete Small step"]');await settled();await wait('!!document.querySelector(".closed-loaf")');
- await click('[aria-label="Reopen Small step"]');await settled();await wait('!document.querySelector(".closed-loaf")');
+ await click('[aria-label="Complete Small step"]');await settled();await wait('!document.querySelector(\'[aria-label="Alpha"]\')');
+ await click('[aria-label="Campaign archive"]');await input('.loaf-filter',alphaId);
+ await wait('document.querySelector(".loaf-management").textContent.includes("Case closed")');
+ await textButton('Keep on grid');await settled();await wait('!!document.querySelector(".closed-loaf")');
+ await click('[aria-label="Alpha"]');await textButton('Archive Loaf');await settled();await wait('!!document.querySelector(".loaf-management")');
+ await call('Page.reload');await wait('!!document.querySelector(".root-folder")');
+ await click('[aria-label="Archive"]');await input('.loaf-filter',alphaId);await wait('!!document.querySelector(\'[aria-label="Reopen Small step"]\')');
+ await click('[aria-label="Reopen Small step"]');await settled();await wait('!document.querySelector(\'[aria-label="Reopen Small step"]\')');
+ await click('[aria-label="Investigation Board"]');await wait('!!document.querySelector(\'[aria-label="Alpha"]\')');
+ assert.deepEqual((await pos()).Alpha,alphaPlacement.Alpha);
  await input('.loaf-filter','');await click('[aria-label="Beta"]');await textButton('Focus Loaf');await wait('document.querySelectorAll(".root-folder").length===1');
  await contextAction('+ New Slice');await input('#task-title','Daily review');await textButton('Add optional details');
  await wait('Array.from(document.querySelectorAll(".capture select")).some(e=>Array.from(e.options).some(o=>o.value==="daily"))');
@@ -181,6 +189,83 @@ try{
 
 
  await call('Page.reload');await wait('!!document.querySelector(".root-folder")');assert.equal(await xp(),beforeXp+30);await click('[aria-label="Investigation Board"]');await contextAction('Apply Recipe');await wait('Array.from(document.querySelectorAll(".recipe-builder option")).some(e=>e.textContent.includes("(saved)"))');
+ // Assisted calendar proposes from actual tasks without modifying persisted data.
+ await click('[aria-label="Calendar"]');await wait('!!document.querySelector(".planner")');
+ assert.ok(await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="Preview plan").disabled'));
+ // Pick an exact time with the shared wheels, and choose today's date on the mini calendar.
+ await click('.planner .picker-trigger');
+ await click('[aria-label="Hour"] [role="option"]:nth-child(13)');
+ await click('[aria-label="Minute"] [role="option"]:nth-child(39)');
+ await click('[aria-label="AM/PM"] [role="option"]:nth-child(3)');
+ await click('.picker-popover .done');
+ assert.equal(await js('document.querySelector(".planner input[type=time]").value'),'12:37');
+ await click('.planner .picker-trigger');
+ const wheelPoint=await js('(()=>{const r=document.querySelector(\'[aria-label="Minute"]\').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+ await call('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:120});
+ await wait('document.querySelector(\'[aria-label="Minute"] [aria-selected="true"]\').textContent!=="37"');
+ await pause(250);
+ const chosenMinute=await js('document.querySelector(\'[aria-label="Minute"] [aria-selected="true"]\').textContent');
+ await click('.picker-popover .done');
+ assert.equal(await js('document.querySelector(".planner input[type=time]").value'),'12:'+chosenMinute);
+
+ await click('.planner .picker-field[aria-label="Date"] .picker-trigger');
+ await click('[aria-label="Next month"]');await click('[aria-label="Previous month"]');await textButton('Today');
+ assert.ok(await js('document.querySelector(".planner input[type=date]").value'));
+ const beforeCalendar=await js('localStorage.getItem("loaf-repository-v1")');
+ await input('.planner .sheet input[type=time]','00:00');
+ await input('.planner .settings-grid section:first-child .fields > :nth-child(2) input','23:59');
+ await input('.planner .settings-grid section:first-child input[type=number]','120');
+ await input('.planner .settings-grid section:nth-child(2) label:first-child input','QA appointment');
+ await input('.planner .settings-grid section:nth-child(2) .fields > :nth-child(4) input','09:00');
+ await input('.planner .settings-grid section:nth-child(2) .fields > :nth-child(5) input','10:00');
+ await textButton('Add commitment');await wait('document.querySelector(".commitment")?.textContent.includes("QA appointment")');
+ await textButton('Preview plan');await wait('document.querySelectorAll(".calendar-day").length===7');
+ assert.ok(await js('document.querySelectorAll(".calendar-block.work").length>0'));
+ assert.ok(await js('Array.from(document.querySelectorAll(".calendar-block.reserved")).some(e=>e.textContent.includes("QA appointment"))'));
+ assert.equal(await js('localStorage.getItem("loaf-repository-v1")'),beforeCalendar);
+ await writeFile(process.env.LOAF_CALENDAR_SCREENSHOT??path.join(os.tmpdir(),'loaf-calendar-qa.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+ await textButton('Approve plan');await settled();await wait('!!JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar');
+ const approvedCalendar=await js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar');
+ assert.ok(approvedCalendar.sessions.length>0);assert.equal(approvedCalendar.availability.dailyLimit,120);
+ await textButton('Undo plan');await settled();await wait('!JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar');
+ // Undo removed the first plan and restored its unconfigured availability. Configure and approve again.
+ await input('.planner .sheet input[type=time]','00:00');
+ await input('.planner .settings-grid section:first-child .fields > :nth-child(2) input','23:59');
+ await input('.planner .settings-grid section:first-child input[type=number]','120');
+ await textButton('Preview plan');await textButton('Approve plan');await settled();await wait('!!JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar');
+ const lockId=await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;return s.calendar.sessions.find(x=>!s.dependencies?.some(([a,b])=>b===x.taskId&&!s.workspace.tasks.find(t=>t.id===a)?.completed)).id})()');
+ async function rightClickSession(id){
+  const point=await js('(()=>{const e=document.querySelector(\'[data-session-id="'+id+'"]\');e.scrollIntoView({block:"center",inline:"nearest"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'right',clickCount:1,...point});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'right',clickCount:1,...point});
+  await wait('!!document.querySelector(".session-menu")');
+ }
+ assert.equal(await js('document.querySelectorAll(".calendar-day button.lock").length'),0);
+ await rightClickSession(lockId);await textButton('Lock');await settled();await wait('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.some(s=>s.id==="'+lockId+'"&&s.locked)');
+ const lockedBefore=await js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.find(s=>s.id==="'+lockId+'")');
+ await textButton('Fix My Day');await textButton('Approve plan');await settled();
+ assert.deepEqual(await js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.find(s=>s.id==="'+lockId+'")'),lockedBefore);
+ await call('Page.reload');await wait('!!document.querySelector(".root-folder")');await click('[aria-label="Calendar"]');await wait('!!document.querySelector("[data-session-id]")');
+ assert.ok(await js('document.querySelector(\'[data-session-id="'+lockId+'"]\').textContent.includes("Locked")'));
+ await rightClickSession(lockId);await wait('document.querySelector(".session-menu").textContent.includes("Unlock")');
+ await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+ const dragInfo=await js('(()=>{const s=JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot;const task=s.workspace.tasks.find(t=>t.title==="Independent"&&!t.completed);const block=s.calendar.sessions.find(x=>x.taskId===task?.id&&!x.locked);if(!block)return null;const d=new Date(block.start*60000),minute=d.getHours()*60+d.getMinutes();for(const track of Array.from(document.querySelectorAll(".calendar-day")).reverse()){const date=track.dataset.day;if(date===block.day)continue;const start=new Date(date+"T00:00:00").getTime()/60000+minute,end=start+block.end-block.start;const others=s.calendar.sessions.filter(x=>x.id!==block.id);if(start>Date.now()/60000&&others.filter(x=>x.day===date).reduce((n,x)=>n+x.end-x.start,0)+end-start<=120&&!others.some(x=>x.start<end+25&&x.end>start-25))return {id:block.id,date,start,minute};}return null})()');
+ assert.ok(dragInfo,'Need a free slot for an independent task');
+ async function pointerDrag(points){
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...points.from});
+  for(let i=1;i<=8;i++)await call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:points.from.x+(points.to.x-points.from.x)*i/8,y:points.from.y+(points.to.y-points.from.y)*i/8});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...points.to});
+ }
+ const agendaPoints=await js('(()=>{const b=document.querySelector(\'[data-session-id="'+dragInfo.id+'"]\');b.scrollIntoView({block:"center",inline:"nearest"});const r=b.getBoundingClientRect(),t=document.querySelector(\'.calendar-day[data-day="'+dragInfo.date+'"]\').getBoundingClientRect();return {from:{x:r.x+r.width/2,y:r.y+r.height/2},to:{x:t.x+t.width/2,y:t.y+55}}})()');
+ await pointerDrag(agendaPoints);await settled();await wait('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.some(s=>s.id==="'+dragInfo.id+'"&&s.start==='+dragInfo.start+')');
+ await textButton('Hourly grid');await wait('document.querySelectorAll(".time-track").length===7');
+ const newMinute=Math.max(15,Math.min(1410,Math.round(dragInfo.minute/15)*15+(dragInfo.minute<1200?60:-60)));
+ const targetStart=dragInfo.start-dragInfo.minute+newMinute;
+ const gridPoints=await js('(()=>{const b=document.querySelector(\'[data-session-id="'+dragInfo.id+'"]\');b.scrollIntoView({block:"center",inline:"nearest"});const r=b.getBoundingClientRect(),t=b.closest(".time-track").getBoundingClientRect();return {from:{x:r.x+r.width/2,y:r.y+5},to:{x:r.x+r.width/2,y:t.y+t.height*'+newMinute+'/1440+5}}})()');
+ await pointerDrag(gridPoints);await settled();await wait('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.some(s=>s.id==="'+dragInfo.id+'"&&s.start==='+targetStart+')');
+ await call('Page.reload');await wait('!!document.querySelector(".root-folder")');
+ assert.ok(await js('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.calendar.sessions.some(s=>s.id==="'+dragInfo.id+'"&&s.start==='+targetStart+')'));
+ if(process.env.LOAF_GRID_SCREENSHOT)await writeFile(process.env.LOAF_GRID_SCREENSHOT,Buffer.from((await call("Page.captureScreenshot",{format:"png"})).data,"base64"));
  assert.deepEqual(errors,[]);
- console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera.');
+ console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera, assisted calendar approval/undo, context-menu lock/recovery/restart, date and wheel controls, real pointer Agenda and Hourly grid drag/reload.');
 }catch(e){console.error(e);process.exitCode=1;}finally{try{ws?.close()}catch{};browser?.kill();server.close();}

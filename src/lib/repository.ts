@@ -1,10 +1,11 @@
+import {validateCalendar,reconcileCalendar,type CalendarState} from './calendar.ts';
 import {validateProgression,validateRewardFields,type Progression} from './progression.ts';
 import {validateRecipes,type Recipe} from './recipes.ts';
 import {validateInbox, type InboxEntry} from './capture.ts';
 import { emptyWorkspace, parseWorkspace, validateHierarchy, validateDependencies, validateRecurrence, validateDeadlineTimes, type Dependency, type Workspace } from './tasks.ts';
 import { readPlacements, readLinks, type Placements, type VisualLink } from './board.ts';
 
-export type Snapshot = { workspace: Workspace; today: Placements; all: Placements; links: VisualLink[]; hiddenLinks?:VisualLink[]; dependencies?:Dependency[]; inbox?:InboxEntry[]; recipes?:Recipe[]; progression?:Progression };
+export type Snapshot = { workspace: Workspace; today: Placements; all: Placements; links: VisualLink[]; hiddenLinks?:VisualLink[]; dependencies?:Dependency[]; inbox?:InboxEntry[]; recipes?:Recipe[]; progression?:Progression; calendar?:CalendarState };
 export type Stored = { revision: number; snapshot: Snapshot; readOnly?:string };
 export const legacyKeys = ['loaf-shell-v1','loaf-board-layout-v1-today','loaf-board-layout-v1-all','loaf-board-links-v1'] as const;
 export const browserKey = 'loaf-repository-v1';
@@ -54,11 +55,12 @@ export function validateSnapshot(snapshot:Snapshot):Snapshot {
   validateRecurrence(workspace.tasks);
   validateDeadlineTimes(workspace.tasks);
   if(snapshot.progression!==undefined)validateProgression(snapshot.progression,workspace.tasks);
+  if(snapshot.calendar!==undefined)validateCalendar(snapshot.calendar,workspace.tasks);
   const recipes=snapshot.recipes??[];validateRecipes(recipes);
   const inbox=snapshot.inbox??[]; validateInbox(inbox);
   const dependencies=snapshot.dependencies??[]; validateDependencies(workspace.tasks,dependencies);
   const hidden= strictLinks(JSON.stringify(snapshot.hiddenLinks??[]));
-  return {workspace,...(snapshot.progression?{progression:snapshot.progression}:{}),...(recipes.length?{recipes}:{}),...(inbox.length?{inbox}:{}),...(dependencies.length?{dependencies:[...dependencies].sort(([a,b],[c,d])=>a<c?-1:a>c?1:b<d?-1:b>d?1:0)}:{}),...(hidden.length?{hiddenLinks:hidden}:{}),today:strictPositions(JSON.stringify(snapshot.today)),all:strictPositions(JSON.stringify(snapshot.all)),links:strictLinks(JSON.stringify(snapshot.links))};
+  return {workspace,...(snapshot.calendar?{calendar:snapshot.calendar}:{}),...(snapshot.progression?{progression:snapshot.progression}:{}),...(recipes.length?{recipes}:{}),...(inbox.length?{inbox}:{}),...(dependencies.length?{dependencies:[...dependencies].sort(([a,b],[c,d])=>a<c?-1:a>c?1:b<d?-1:b>d?1:0)}:{}),...(hidden.length?{hiddenLinks:hidden}:{}),today:strictPositions(JSON.stringify(snapshot.today)),all:strictPositions(JSON.stringify(snapshot.all)),links:strictLinks(JSON.stringify(snapshot.links))};
 }
 function validateStored(data:Stored):Stored {
   if (!Number.isSafeInteger(data.revision) || data.revision < 1) throw new Error('Invalid storage revision');
@@ -124,7 +126,7 @@ export function removeSlice(snapshot: Snapshot, id: string): Snapshot {
   if(snapshot.workspace.tasks.some(t=>t.parentId===id)) throw new Error('Remove or reassign Crumbs before deleting their Slice.');
   const dependencies=(snapshot.dependencies??[]).filter(([a,b])=>a!==id&&b!==id);
   const without=(p:Placements)=>Object.fromEntries(Object.entries(p).filter(([key])=>key!==id));
-  return {...snapshot,...(snapshot.dependencies?{dependencies}:{}),workspace:{...snapshot.workspace,tasks:snapshot.workspace.tasks.filter(t=>t.id!==id)},
+  return {...snapshot,...(snapshot.calendar?{calendar:reconcileCalendar(snapshot.calendar,snapshot.workspace.tasks.filter(t=>t.id!==id))}:{}),...(snapshot.dependencies?{dependencies}:{}),workspace:{...snapshot.workspace,tasks:snapshot.workspace.tasks.filter(t=>t.id!==id)},
     today:without(snapshot.today),all:without(snapshot.all),links:snapshot.links.filter(([a,b])=>a!==id&&b!==id),...(snapshot.hiddenLinks?{hiddenLinks:snapshot.hiddenLinks.filter(([a,b])=>a!==id&&b!==id)}:{})};
 }
 
