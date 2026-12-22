@@ -1,0 +1,1035 @@
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    id: String,
+    title: String,
+    created_at: String,
+    due: Option<String>,
+    minutes: Option<i64>,
+    completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loaf_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    due_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    difficulty: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    xp_override: Option<i64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Loaf {
+    id: String,
+    title: String,
+    created_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Workspace {
+    version: i64,
+    tasks: Vec<Task>,
+    theme: String,
+    pinned: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loaves: Vec<Loaf>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Point {
+    x: f64,
+    y: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    absolute: bool,
+}
+fn valid_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b.iter()
+            .enumerate()
+            .any(|(i, c)| i != 4 && i != 7 && !c.is_ascii_digit())
+    {
+        return false;
+    }
+    let y = s[..4].parse::<u32>().unwrap_or(0);
+    let m = s[5..7].parse::<u32>().unwrap_or(0);
+    let d = s[8..].parse::<u32>().unwrap_or(0);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let max = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    };
+    y > 0 && d > 0 && d <= max
+}
+fn valid_time(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 2 || c.is_ascii_digit())
+        && s[..2].parse::<u8>().is_ok_and(|h| h < 24)
+        && s[3..].parse::<u8>().is_ok_and(|m| m < 60)
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxEntry {
+    id: String,
+    raw: String,
+    reason: String,
+    created_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct RecipeStep {
+    id: String,
+    title: String,
+    minutes: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sessions: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeat: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct Recipe {
+    id: String,
+    title: String,
+    steps: Vec<RecipeStep>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct RewardShare {
+    task_id: String,
+    xp: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct RewardPool {
+    root_id: String,
+    budget: i64,
+    shares: Vec<RewardShare>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct RewardEvent {
+    id: String,
+    task_id: String,
+    root_id: String,
+    title: String,
+    day: String,
+    occurred_at: String,
+    delta: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct Progression {
+    version: i64,
+    pools: Vec<RewardPool>,
+    events: Vec<RewardEvent>,
+}
+impl Progression {
+    fn validate(&self, tasks: &[Task]) -> Result<()> {
+        if self.version != 1 {
+            return Err("Invalid progression version".into());
+        }
+        let mut shares = BTreeMap::new();
+        let mut roots = BTreeSet::new();
+        for p in &self.pools {
+            if p.root_id.is_empty()
+                || !roots.insert(&p.root_id)
+                || !(0..=2160).contains(&p.budget)
+                || p.shares.is_empty()
+            {
+                return Err("Invalid reward pool".into());
+            }
+            let mut total = 0;
+            for share in &p.shares {
+                if share.task_id.is_empty()
+                    || !(0..=p.budget).contains(&share.xp)
+                    || shares
+                        .insert(&share.task_id, (&p.root_id, share.xp))
+                        .is_some()
+                {
+                    return Err("Invalid reward share".into());
+                }
+                total += share.xp;
+            }
+            if total != p.budget || !p.shares.iter().any(|s| s.task_id == p.root_id) {
+                return Err("Unbalanced reward pool".into());
+            }
+        }
+        let mut active = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut first_days = BTreeMap::new();
+        for e in &self.events {
+            let Some((root, xp)) = shares.get(&e.task_id) else {
+                return Err("Unknown reward share".into());
+            };
+            if e.id.is_empty()
+                || !ids.insert(&e.id)
+                || *root != &e.root_id
+                || *xp == 0
+                || e.title.trim().is_empty()
+                || e.title.encode_utf16().count() > 200
+                || !valid_date(&e.day)
+                || e.occurred_at.is_empty()
+            {
+                return Err("Invalid reward event".into());
+            }
+            let first = first_days.entry(&e.task_id).or_insert(&e.day);
+            if *first != &e.day {
+                return Err("Reward day changed".into());
+            }
+            if e.delta == *xp && active.insert(&e.task_id) {
+                continue;
+            }
+            if e.delta == -*xp && active.remove(&e.task_id) {
+                continue;
+            }
+            return Err("Duplicate or invalid reward event".into());
+        }
+        if tasks.iter().any(|t| !t.completed && active.contains(&t.id)) {
+            return Err("Open task has active reward".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    workspace: Workspace,
+    today: BTreeMap<String, Point>,
+    all: BTreeMap<String, Point>,
+    links: Vec<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden_links: Vec<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dependencies: Vec<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inbox: Vec<InboxEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recipes: Vec<Recipe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progression: Option<Progression>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Stored {
+    revision: i64,
+    snapshot: Snapshot,
+}
+
+impl Snapshot {
+    fn validate(&self) -> Result<()> {
+        let w = &self.workspace;
+        if w.version != 1 || !matches!(w.theme.as_str(), "light" | "dark") {
+            return Err("Invalid workspace version or theme".into());
+        }
+        let mut ids = BTreeSet::new();
+        for t in &w.tasks {
+            if t.id.is_empty()
+                || !ids.insert(&t.id)
+                || t.title.trim().is_empty()
+                || t.title.encode_utf16().count() > 200
+                || t.created_at.is_empty()
+                || t.minutes.is_some_and(|m| !(1..=1440).contains(&m))
+                || t.difficulty.is_some_and(|d| !(1..=10).contains(&d))
+                || t.xp_override
+                    .is_some_and(|xp| !(0..=2160).contains(&xp) || t.parent_id.is_some())
+            {
+                return Err("Invalid or duplicate task".into());
+            }
+        }
+        if let Some(p) = &self.progression {
+            p.validate(&w.tasks)?;
+        }
+        let mut loaf_ids = BTreeSet::new();
+        for l in &w.loaves {
+            if l.id.is_empty()
+                || !loaf_ids.insert(&l.id)
+                || ids.contains(&l.id)
+                || l.title.trim().is_empty()
+                || l.title.encode_utf16().count() > 200
+                || l.created_at.is_empty()
+            {
+                return Err("Invalid or duplicate Loaf".into());
+            }
+        }
+        for t in &w.tasks {
+            if let Some(id) = &t.loaf_id {
+                if !loaf_ids.contains(id) || t.parent_id.is_some() {
+                    return Err("Invalid Loaf assignment".into());
+                }
+            }
+            if let Some(id) = &t.parent_id {
+                if id == &t.id || !w.tasks.iter().any(|p| &p.id == id && p.parent_id.is_none()) {
+                    return Err("Invalid Crumb parent".into());
+                }
+            }
+        }
+        for t in &w.tasks {
+            if let Some(repeat) = &t.repeat {
+                if !matches!(repeat.as_str(), "daily" | "weekly")
+                    || t.completed
+                    || t.parent_id.is_some()
+                    || w.tasks.iter().any(|c| c.parent_id.as_ref() == Some(&t.id))
+                    || !t.due.as_deref().is_some_and(valid_date)
+                {
+                    return Err("Repeating slices must be open, dated and have no Crumbs.".into());
+                }
+            }
+        }
+        for t in &w.tasks {
+            if let Some(time) = &t.due_time {
+                if !t.due.as_deref().is_some_and(valid_date) || !valid_time(time) {
+                    return Err("Invalid deadline time".into());
+                }
+            }
+        }
+        for positions in [&self.today, &self.all] {
+            if positions
+                .iter()
+                .any(|(id, p)| id.is_empty() || !p.x.is_finite() || !p.y.is_finite())
+            {
+                return Err("Invalid placement".into());
+            }
+        }
+        for edges in [&self.links, &self.hidden_links] {
+            let mut pairs = BTreeSet::new();
+            for [a, b] in edges {
+                if a.is_empty() || a >= b || !pairs.insert((a, b)) {
+                    return Err("Invalid or duplicate thread".into());
+                }
+            }
+        }
+        let mut recipe_ids = BTreeSet::new();
+        for r in &self.recipes {
+            if r.id.is_empty()
+                || !recipe_ids.insert(&r.id)
+                || r.title.trim().is_empty()
+                || r.title.encode_utf16().count() > 200
+                || r.steps.is_empty()
+                || r.steps.len() > 100
+            {
+                return Err("Invalid recipe".into());
+            }
+            let mut prior = BTreeSet::new();
+            let repeats: BTreeSet<_> = r
+                .steps
+                .iter()
+                .filter(|s| s.repeat.is_some())
+                .map(|s| &s.id)
+                .collect();
+            let mut expanded = 0;
+            for step in &r.steps {
+                let sessions = step.sessions.unwrap_or(1);
+                if !(1..=30).contains(&sessions) || (step.repeat.is_some() && sessions != 1) {
+                    return Err("Invalid recipe session count".into());
+                }
+                expanded += sessions;
+                if expanded > 100
+                    || (sessions > 1
+                        && format!("{} (session {}/{})", step.title.trim(), sessions, sessions)
+                            .encode_utf16()
+                            .count()
+                            > 200)
+                {
+                    return Err("Invalid expanded recipe".into());
+                }
+                if step.id.is_empty()
+                    || prior.contains(&step.id)
+                    || step.title.trim().is_empty()
+                    || step.title.encode_utf16().count() > 200
+                    || !(1..=1440).contains(&step.minutes)
+                    || step
+                        .after
+                        .as_ref()
+                        .is_some_and(|a| !prior.contains(a) || repeats.contains(a))
+                    || step.repeat.as_ref().is_some_and(|r| {
+                        !matches!(r.as_str(), "daily" | "weekly") || step.after.is_some()
+                    })
+                {
+                    return Err("Invalid recipe step".into());
+                }
+                prior.insert(&step.id);
+            }
+        }
+        let mut inbox_ids = BTreeSet::new();
+        for e in &self.inbox {
+            if e.id.is_empty()
+                || !inbox_ids.insert(&e.id)
+                || e.raw.trim().is_empty()
+                || e.raw.encode_utf16().count() > 30000
+                || e.reason.is_empty()
+                || e.reason.encode_utf16().count() > 250
+                || e.created_at.is_empty()
+            {
+                return Err("Invalid Inbox entry".into());
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut degrees: BTreeMap<&str, usize> =
+            w.tasks.iter().map(|t| (t.id.as_str(), 0)).collect();
+        let mut outgoing: BTreeMap<&str, Vec<&str>> =
+            w.tasks.iter().map(|t| (t.id.as_str(), vec![])).collect();
+        for [a, b] in &self.dependencies {
+            if a == b || !ids.contains(a) || !ids.contains(b) || !seen.insert((a, b)) {
+                return Err("Invalid or duplicate dependency".into());
+            }
+            let pre = w.tasks.iter().find(|t| t.id == *a).unwrap();
+            let dep = w.tasks.iter().find(|t| t.id == *b).unwrap();
+            if dep.completed && !pre.completed {
+                return Err("A completed task cannot depend on an open task".into());
+            }
+            *degrees.get_mut(b.as_str()).unwrap() += 1;
+            outgoing.get_mut(a.as_str()).unwrap().push(b.as_str());
+        }
+        let mut queue: Vec<&str> = degrees
+            .iter()
+            .filter_map(|(&k, &d)| if d == 0 { Some(k) } else { None })
+            .collect();
+        let mut i = 0;
+        while i < queue.len() {
+            for b in &outgoing[queue[i]] {
+                let d = degrees.get_mut(b).unwrap();
+                *d -= 1;
+                if *d == 0 {
+                    queue.push(b);
+                }
+            }
+            i += 1;
+        }
+        if queue.len() != w.tasks.len() {
+            return Err("Dependency cycle".into());
+        }
+        Ok(())
+    }
+}
+pub fn open(path: &Path) -> Result<Connection> {
+    let mut conn = Connection::open(path).map_err(err)?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    if conn.is_readonly("main").map_err(err)? {
+        return Err(
+            "Database is read-only; launch Loaf from your regular Windows terminal.".into(),
+        );
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let version: i64 = tx
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(err)?;
+    match version {
+        0 => {
+            tx.execute_batch("
+                CREATE TABLE workspace (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=1), theme TEXT NOT NULL CHECK(theme IN ('light','dark')), pinned INTEGER NOT NULL CHECK(pinned IN (0,1)));
+                CREATE TABLE task (id TEXT PRIMARY KEY NOT NULL, ordering INTEGER NOT NULL UNIQUE, title TEXT NOT NULL, created_at TEXT NOT NULL, due TEXT, minutes INTEGER CHECK(minutes BETWEEN 1 AND 1440), completed INTEGER NOT NULL CHECK(completed IN (0,1)));
+                CREATE TABLE placement (scope TEXT NOT NULL CHECK(scope IN ('today','all')), task_id TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, absolute INTEGER NOT NULL DEFAULT 0 CHECK(absolute IN (0,1)), PRIMARY KEY(scope,task_id));
+                CREATE TABLE visual_link (a TEXT NOT NULL, b TEXT NOT NULL, CHECK(a<b), PRIMARY KEY(a,b));
+                CREATE TABLE legacy_backup (id INTEGER PRIMARY KEY CHECK(id=1), raw_json TEXT NOT NULL);
+                PRAGMA user_version=2;").map_err(err)?;
+        }
+        1 => {
+            tx.execute_batch("ALTER TABLE placement ADD COLUMN absolute INTEGER NOT NULL DEFAULT 0 CHECK(absolute IN (0,1)); PRAGMA user_version=2;").map_err(err)?;
+        }
+        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => {}
+        _ => return Err("Unsupported database schema; existing data has not been changed".into()),
+    }
+    if version < 3 {
+        tx.execute_batch("CREATE TABLE hidden_link (a TEXT NOT NULL,b TEXT NOT NULL,CHECK(a<b),PRIMARY KEY(a,b));
+        CREATE TABLE loaf (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL);
+        ALTER TABLE task ADD COLUMN loaf_id TEXT;
+        ALTER TABLE task ADD COLUMN parent_id TEXT;
+        PRAGMA user_version=3;").map_err(err)?;
+    }
+    if version < 4 {
+        tx.execute_batch("CREATE TABLE dependency (prerequisite TEXT NOT NULL, dependent TEXT NOT NULL, CHECK(prerequisite<>dependent), PRIMARY KEY(prerequisite,dependent)); PRAGMA user_version=4;").map_err(err)?;
+    }
+    if version < 5 {
+        tx.execute_batch("ALTER TABLE task ADD COLUMN repeat TEXT CHECK(repeat IN ('daily','weekly')); PRAGMA user_version=5;").map_err(err)?;
+    }
+    if version < 6 {
+        tx.execute_batch("CREATE TABLE inbox_entry (id TEXT PRIMARY KEY NOT NULL, ordering INTEGER NOT NULL UNIQUE, raw TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL); PRAGMA user_version=6;").map_err(err)?;
+    }
+    if version < 7 {
+        tx.execute_batch("ALTER TABLE task ADD COLUMN due_time TEXT; CREATE TABLE recipe (id TEXT PRIMARY KEY NOT NULL, ordering INTEGER NOT NULL UNIQUE, data TEXT NOT NULL); PRAGMA user_version=7;").map_err(err)?;
+    }
+    if version < 8 {
+        tx.execute_batch("PRAGMA user_version=8;").map_err(err)?;
+    }
+    if version < 9 {
+        tx.execute_batch("ALTER TABLE task ADD COLUMN difficulty INTEGER CHECK(difficulty BETWEEN 1 AND 10); ALTER TABLE task ADD COLUMN xp_override INTEGER CHECK(xp_override BETWEEN 0 AND 2160); CREATE TABLE progression (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); PRAGMA user_version=9;").map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(conn)
+}
+pub fn read_existing(path: &Path) -> Result<Option<Stored>> {
+    let mut c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(err)?;
+    c.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    load(&mut c)
+}
+fn read(conn: &Connection) -> Result<Option<Stored>> {
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(err)?;
+    if !(1..=9).contains(&version) {
+        return Err("Unsupported database schema".into());
+    }
+
+    let meta = conn
+        .query_row(
+            "SELECT revision,theme,pinned FROM workspace WHERE id=1",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((revision, theme, pinned)) = meta else {
+        return Ok(None);
+    };
+    let mut q = conn
+        .prepare(if version>=9 {"SELECT id,title,created_at,due,minutes,completed,loaf_id,parent_id,repeat,due_time,difficulty,xp_override FROM task ORDER BY ordering"} else if version>=7 {"SELECT id,title,created_at,due,minutes,completed,loaf_id,parent_id,repeat,due_time,NULL,NULL FROM task ORDER BY ordering"} else if version>=5 {"SELECT id,title,created_at,due,minutes,completed,loaf_id,parent_id,repeat,NULL,NULL,NULL FROM task ORDER BY ordering"} else if version>=3 {"SELECT id,title,created_at,due,minutes,completed,loaf_id,parent_id,NULL,NULL,NULL,NULL FROM task ORDER BY ordering"} else {"SELECT id,title,created_at,due,minutes,completed,NULL,NULL,NULL,NULL,NULL,NULL FROM task ORDER BY ordering"})
+        .map_err(err)?;
+    let tasks = q
+        .query_map([], |r| {
+            Ok(Task {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                created_at: r.get(2)?,
+                due: r.get(3)?,
+                minutes: r.get(4)?,
+                completed: r.get(5)?,
+                loaf_id: r.get(6)?,
+                parent_id: r.get(7)?,
+                repeat: r.get(8)?,
+                due_time: r.get(9)?,
+                difficulty: r.get(10)?,
+                xp_override: r.get(11)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let placements = |scope: &str| -> Result<BTreeMap<String, Point>> {
+        let mut q = conn
+            .prepare(if version >= 2 {
+                "SELECT task_id,x,y,absolute FROM placement WHERE scope=?1"
+            } else {
+                "SELECT task_id,x,y,0 FROM placement WHERE scope=?1"
+            })
+            .map_err(err)?;
+        let rows = q
+            .query_map([scope], |r| {
+                Ok((
+                    r.get(0)?,
+                    Point {
+                        x: r.get(1)?,
+                        y: r.get(2)?,
+                        absolute: r.get(3)?,
+                    },
+                ))
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()
+            .map_err(err)
+    };
+    let mut q = conn
+        .prepare("SELECT a,b FROM visual_link ORDER BY a,b")
+        .map_err(err)?;
+    let links = q
+        .query_map([], |r| Ok([r.get(0)?, r.get(1)?]))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let (loaves, hidden_links) = if version >= 3 {
+        let mut q = conn
+            .prepare("SELECT id,title,created_at FROM loaf ORDER BY created_at,id")
+            .map_err(err)?;
+        let loaves = q
+            .query_map([], |r| {
+                Ok(Loaf {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    created_at: r.get(2)?,
+                })
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        let mut q = conn
+            .prepare("SELECT a,b FROM hidden_link ORDER BY a,b")
+            .map_err(err)?;
+        let hidden = q
+            .query_map([], |r| Ok([r.get(0)?, r.get(1)?]))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        (loaves, hidden)
+    } else {
+        (vec![], vec![])
+    };
+    let dependencies = if version >= 4 {
+        let mut q = conn
+            .prepare(
+                "SELECT prerequisite,dependent FROM dependency ORDER BY prerequisite,dependent",
+            )
+            .map_err(err)?;
+        let rows = q
+            .query_map([], |r| Ok([r.get(0)?, r.get(1)?]))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+    } else {
+        vec![]
+    };
+    let inbox = if version >= 6 {
+        let mut q = conn
+            .prepare("SELECT id,raw,reason,created_at FROM inbox_entry ORDER BY ordering")
+            .map_err(err)?;
+        let rows = q
+            .query_map([], |r| {
+                Ok(InboxEntry {
+                    id: r.get(0)?,
+                    raw: r.get(1)?,
+                    reason: r.get(2)?,
+                    created_at: r.get(3)?,
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+    } else {
+        vec![]
+    };
+    let recipes = if version >= 7 {
+        let mut q = conn
+            .prepare("SELECT data FROM recipe ORDER BY ordering")
+            .map_err(err)?;
+        let rows = q.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        let mut result = vec![];
+        for row in rows {
+            result.push(serde_json::from_str::<Recipe>(&row.map_err(err)?).map_err(err)?);
+        }
+        result
+    } else {
+        vec![]
+    };
+    let progression = if version >= 9 {
+        read_progression(conn)?
+    } else {
+        None
+    };
+    let snapshot = Snapshot {
+        workspace: Workspace {
+            version: 1,
+            tasks,
+            theme,
+            pinned,
+            loaves,
+        },
+        today: placements("today")?,
+        all: placements("all")?,
+        links,
+        hidden_links,
+        dependencies,
+        inbox,
+        recipes,
+        progression,
+    };
+    snapshot.validate()?;
+    Ok(Some(Stored { revision, snapshot }))
+}
+pub fn load(conn: &mut Connection) -> Result<Option<Stored>> {
+    let tx = conn.transaction().map_err(err)?;
+    let result = read(&tx)?;
+    tx.commit().map_err(err)?;
+    Ok(result)
+}
+fn read_progression(conn: &Connection) -> Result<Option<Progression>> {
+    let raw: Option<String> = conn
+        .query_row("SELECT data FROM progression WHERE id=1", [], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    raw.map(|value| serde_json::from_str(&value).map_err(err))
+        .transpose()
+}
+fn replace(tx: &Transaction, revision: i64, s: &Snapshot) -> Result<()> {
+    s.validate()?;
+    if let Some(old) = read_progression(tx)? {
+        let next = s.progression.as_ref().ok_or("Cannot discard XP history")?;
+        if !next.pools.starts_with(&old.pools) || !next.events.starts_with(&old.events) {
+            return Err("XP history is append-only".into());
+        }
+    }
+    if let Some(p) = &s.progression {
+        tx.execute(
+            "INSERT INTO progression VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            [serde_json::to_string(p).map_err(err)?],
+        )
+        .map_err(err)?;
+    }
+    tx.execute("INSERT INTO workspace VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,theme=excluded.theme,pinned=excluded.pinned",params![revision,s.workspace.theme,s.workspace.pinned]).map_err(err)?;
+    tx.execute_batch("DELETE FROM recipe; DELETE FROM inbox_entry; DELETE FROM dependency; DELETE FROM task; DELETE FROM placement; DELETE FROM visual_link; DELETE FROM hidden_link; DELETE FROM loaf;")
+        .map_err(err)?;
+    for l in &s.workspace.loaves {
+        tx.execute(
+            "INSERT INTO loaf VALUES(?1,?2,?3)",
+            params![l.id, l.title, l.created_at],
+        )
+        .map_err(err)?;
+    }
+    for (ordinal, t) in s.workspace.tasks.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO task VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            params![
+                t.id,
+                ordinal as i64,
+                t.title,
+                t.created_at,
+                t.due,
+                t.minutes,
+                t.completed,
+                t.loaf_id,
+                t.parent_id,
+                t.repeat,
+                t.due_time,
+                t.difficulty,
+                t.xp_override
+            ],
+        )
+        .map_err(err)?;
+    }
+    for (scope, positions) in [("today", &s.today), ("all", &s.all)] {
+        for (id, p) in positions {
+            tx.execute(
+                "INSERT INTO placement VALUES(?1,?2,?3,?4,?5)",
+                params![scope, id, p.x, p.y, p.absolute],
+            )
+            .map_err(err)?;
+        }
+    }
+    for [a, b] in &s.links {
+        tx.execute("INSERT INTO visual_link VALUES(?1,?2)", params![a, b])
+            .map_err(err)?;
+    }
+    for [a, b] in &s.hidden_links {
+        tx.execute("INSERT INTO hidden_link VALUES(?1,?2)", params![a, b])
+            .map_err(err)?;
+    }
+    for [a, b] in &s.dependencies {
+        tx.execute("INSERT INTO dependency VALUES(?1,?2)", params![a, b])
+            .map_err(err)?;
+    }
+    for (i, e) in s.inbox.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO inbox_entry VALUES(?1,?2,?3,?4,?5)",
+            params![e.id, i as i64, e.raw, e.reason, e.created_at],
+        )
+        .map_err(err)?;
+    }
+    for (i, r) in s.recipes.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO recipe VALUES(?1,?2,?3)",
+            params![r.id, i as i64, serde_json::to_string(r).map_err(err)?],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+pub fn initialize(conn: &mut Connection, snapshot: Snapshot, legacy: String) -> Result<Stored> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    if let Some(existing) = read(&tx)? {
+        tx.commit().map_err(err)?;
+        return Ok(existing);
+    }
+    serde_json::from_str::<serde_json::Value>(&legacy).map_err(err)?;
+    replace(&tx, 1, &snapshot)?;
+    tx.execute("INSERT INTO legacy_backup VALUES(1,?1)", [legacy])
+        .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(Stored {
+        revision: 1,
+        snapshot,
+    })
+}
+pub fn save(conn: &mut Connection, expected: i64, snapshot: &Snapshot) -> Result<i64> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let actual: i64 = tx
+        .query_row("SELECT revision FROM workspace WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    if actual != expected {
+        return Err("Workspace changed in another window. Reopen Loaf before saving.".into());
+    }
+    let revision = actual.checked_add(1).ok_or("Revision overflow")?;
+    replace(&tx, revision, snapshot)?;
+    tx.commit().map_err(err)?;
+    Ok(revision)
+}
+pub fn export(conn: &mut Connection) -> Result<serde_json::Value> {
+    let tx = conn.transaction().map_err(err)?;
+    let data = read(&tx)?.ok_or("Workspace not initialized")?;
+    let backup: String = tx
+        .query_row("SELECT raw_json FROM legacy_backup WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    Ok(
+        serde_json::json!({"format":"loaf-export-v1","data":data,"legacyBackup":serde_json::from_str::<serde_json::Value>(&backup).map_err(err)?}),
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> Snapshot {
+        serde_json::from_value(serde_json::json!({
+        "workspace":{"version":1,"theme":"dark","pinned":false,"tasks":[{"id":"a","title":"Review","createdAt":"2026-12-22T00:00:00Z","due":null,"minutes":45,"completed":true},{"id":"b","title":"Practice","createdAt":"2026-12-22T00:00:00Z","due":null,"minutes":null,"completed":false}]},
+        "today":{"a":{"x":24,"y":-12}},"all":{"b":{"x":0,"y":48}},"links":[["a","b"]]
+    })).unwrap()
+    }
+    #[test]
+    fn migration_restart_and_rollback() {
+        let path = std::env::temp_dir().join(format!(
+            "loaf-test-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut c = open(&path).unwrap();
+        assert!(load(&mut c).unwrap().is_none());
+        let original = fixture();
+        let raw = "{\"original\":true}".to_string();
+        assert_eq!(
+            initialize(&mut c, original.clone(), raw.clone())
+                .unwrap()
+                .revision,
+            1
+        );
+        drop(c);
+        let mut c = open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot, original);
+        let mut changed = original.clone();
+        changed.workspace.tasks[0].completed = false;
+        assert_eq!(save(&mut c, 1, &changed).unwrap(), 2);
+        assert!(save(&mut c, 1, &original).is_err());
+        let mut invalid = changed.clone();
+        invalid
+            .workspace
+            .tasks
+            .push(invalid.workspace.tasks[0].clone());
+        assert!(save(&mut c, 2, &invalid).is_err());
+        // A failing SQL statement after deletion must roll back all tables.
+        c.execute_batch("CREATE TRIGGER test_fail BEFORE INSERT ON task WHEN NEW.id='b' BEGIN SELECT RAISE(ABORT,'forced failure'); END;").unwrap();
+        assert!(save(&mut c, 2, &original).is_err());
+        assert_eq!(
+            load(&mut c).unwrap().unwrap(),
+            Stored {
+                revision: 2,
+                snapshot: changed.clone()
+            }
+        );
+        assert_eq!(
+            initialize(&mut c, original, "{}".into()).unwrap().snapshot,
+            changed
+        );
+        assert_eq!(export(&mut c).unwrap()["legacyBackup"]["original"], true);
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn version_one_upgrade_preserves_relative_and_persists_absolute_positions() {
+        let path = std::env::temp_dir().join(format!(
+            "loaf-placement-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut c = open(&path).unwrap();
+        let original = fixture();
+        initialize(&mut c, original.clone(), "{}".into()).unwrap();
+        // Recreate the v1 table shape and schema marker, leaving the existing records intact.
+        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
+            .unwrap();
+        drop(c);
+        assert_eq!(read_existing(&path).unwrap().unwrap().snapshot, original);
+        let mut c = open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot, original);
+        let mut changed = original.clone();
+        changed.workspace.loaves.push(Loaf {
+            id: "loaf".into(),
+            title: "Finals".into(),
+            created_at: "2026-12-22".into(),
+        });
+        changed.workspace.tasks[0].loaf_id = Some("loaf".into());
+        changed.workspace.tasks[1].parent_id = Some("a".into());
+        changed.hidden_links.push(["a".into(), "b".into()]);
+        changed.dependencies.push(["a".into(), "b".into()]);
+        changed.inbox.push(InboxEntry {
+            id: "capture".into(),
+            raw: "Review @nextweek".into(),
+            reason: "Unknown date".into(),
+            created_at: "2026-12-22".into(),
+        });
+        let mut repeating = changed.workspace.tasks[1].clone();
+        repeating.id = "recurring".into();
+        repeating.parent_id = None;
+        repeating.due = Some("2026-12-23".into());
+        repeating.repeat = Some("weekly".into());
+        repeating.due_time = Some("18:30".into());
+        changed.recipes.push(Recipe {
+            id: "r".into(),
+            title: "Example".into(),
+            steps: vec![RecipeStep {
+                id: "s".into(),
+                title: "Review".into(),
+                minutes: 30,
+                sessions: Some(3),
+                after: None,
+                repeat: None,
+            }],
+        });
+        changed.workspace.tasks.push(repeating);
+        changed.all.insert(
+            "loaf".into(),
+            Point {
+                x: -150.0,
+                y: 300.0,
+                absolute: true,
+            },
+        );
+
+        changed.today.insert(
+            "a".into(),
+            Point {
+                x: -1500.0,
+                y: 4500.0,
+                absolute: true,
+            },
+        );
+        assert_eq!(save(&mut c, 1, &changed).unwrap(), 2);
+        drop(c);
+        let mut c = open(&path).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot, changed);
+        let mut invalid = changed.clone();
+        invalid.workspace.tasks[0].parent_id = Some("b".into());
+        assert!(save(&mut c, 2, &invalid).is_err());
+        let mut cycle = changed.clone();
+        cycle.workspace.tasks[0].completed = false;
+        cycle.dependencies.push(["b".into(), "a".into()]);
+        assert!(save(&mut c, 2, &cycle).is_err());
+        assert_eq!(
+            export(&mut c).unwrap()["data"]["snapshot"]["dependencies"][0][1],
+            "b"
+        );
+        assert_eq!(
+            export(&mut c).unwrap()["data"]["snapshot"]["hiddenLinks"][0][0],
+            "a"
+        );
+        assert_eq!(
+            export(&mut c).unwrap()["data"]["snapshot"]["today"]["a"]["absolute"],
+            true
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn progression_roundtrip_and_append_only() {
+        let mut c = open(
+            &std::env::temp_dir().join(format!(
+                "loaf-xp-{}-{}.sqlite",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            )),
+        )
+        .unwrap();
+        let original = fixture();
+        let stored = initialize(&mut c, original.clone(), "{}".into()).unwrap();
+        let mut next = original.clone();
+        next.workspace.tasks[1].completed = true;
+        next.workspace.tasks[1].difficulty = Some(5);
+        next.workspace.tasks[1].xp_override = Some(30);
+        next.progression=Some(serde_json::from_value(serde_json::json!({
+         "version":1,"pools":[{"rootId":"b","budget":30,"shares":[{"taskId":"b","xp":30}]}],
+         "events":[{"id":"e1","taskId":"b","rootId":"b","title":"Practice","day":"2026-12-22","occurredAt":"2026-12-22T00:00:00Z","delta":30}]
+        })).unwrap());
+        let revision = save(&mut c, stored.revision, &next).unwrap();
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot, next);
+        assert_eq!(
+            export(&mut c).unwrap()["data"]["snapshot"]["progression"]["events"][0]["delta"],
+            30
+        );
+        let mut invalid = next.clone();
+        invalid.progression = None;
+        assert!(save(&mut c, revision, &invalid).is_err());
+        invalid = next.clone();
+        invalid.workspace.tasks[1].completed = false;
+        assert!(save(&mut c, revision, &invalid).is_err());
+        assert_eq!(load(&mut c).unwrap().unwrap().snapshot, next);
+    }
+    #[test]
+    fn unknown_schema_is_not_replaced() {
+        let path = std::env::temp_dir().join(format!(
+            "loaf-schema-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "user_version", 99).unwrap();
+        drop(c);
+        assert!(open(&path).is_err());
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(
+            c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            99
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+}

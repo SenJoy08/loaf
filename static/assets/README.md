@@ -1,0 +1,1 @@
+Unmodified optimized extracts from approved loaf_asset_library.zip (Library ID libfile_1a5c701092688191be79407209c896d3). Original artwork remains in that saved pack; links to originals in the character bible refer to the pack, not this subset. Prototype grade; review at display size.
