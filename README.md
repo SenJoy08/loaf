@@ -14,7 +14,7 @@
 - **Recurring Slices:** independent daily or weekly tasks that create their next occurrence only when completed.
 - **Agency progression:** earned XP, difficulty, fixed reward sharing between Slices and Crumbs, levels, ranks, and daily streaks; completion/reopening is tracked without duplicate rewards.
 - **Notes:** searchable local field notes with lightweight Markdown, links to Loaves/Slices/Crumbs, and optional draggable Investigation Board cards. Notes are not scheduled or rewarded.
-- **Desktop island:** optional always-on-top Windows companion, current/next approved session or due case, drag, reset, hide, open case and quick capture in the main window.
+- **Desktop island:** optional compact always-on-top Windows pill; hover to reveal the current and next approved session, progress, inspect and quick capture. Drag the pill, double-click to open the main window, right-click for controls.
 - **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export. No account, AI, cloud or social service is required.
 
 ## Windows tester preview

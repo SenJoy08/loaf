@@ -220,3 +220,25 @@ Next verification: from the project directory in a regular Windows PowerShell (n
 - Svelte check 0 errors/warnings; 63/63 frontend tests; 8/8 Rust tests including monitor clamping and v12 notes migration. Static build and isolated Edge smoke passed (including mocked island bridge, dark appearance, actions and no workspace initialization in island). Native multi-monitor/DPI, focus, stacking, window lifecycle and normal profile note migration still require owner testing.
 - Application version 0.1.0, GitHub workflow targets V0.1 prerelease `v0.1.0-preview.1` with unsigned standalone x64 binary and SHA-256. Published V0 is preserved; V0.1 downloadable assets depend on successful GitHub workflow.
 - Owner closed Loaf; offline native debug build completed. Local executable now uses version 0.1.0. Normal-profile launch and island interaction remain pending.
+
+### Desktop island compact pill refinement — 24 December 2026
+- Owner selected Toast Strip resting design with Timeline schedule information on hover. Compact native pill 184×36 logical px, 104×36 when all clear, expanded 312×150. Current/upcoming approved session and next eligible session, local clock-derived remaining time/progress, case inspect/capture, drag, right-click expand, double-click open, reset/hide, Escape collapse. No independent focus timer or schema changes.
+- Native resizes actual window bounds, bottom-center anchor with monitor clamp, and legacy top-left position conversion. Borderless transparency rounds the surface; full native window interaction and multi-monitor/DPI still need ordinary-profile manual verification.
+- Verified: Svelte 0 errors/warnings, 64 frontend tests, 9 Rust tests, production build and complete Edge smoke twice, including mock native resize commands, actual pointer hover/collapse, next session, and capture/reset/hide. Inspected screenshot of compact and expanded dark theme.
+- Native debug no-bundle build completed after owner closed Loaf. Rebuilt executable is ready for manual Windows testing. Existing published V0.1 release unchanged.
+
+### Island contour polish — 24 December 2026
+- Replaced overlapping/stray window edge treatment with a single antialiased outline, a transparent two-pixel perimeter, explicit WebView transparent background and Windows DWM native border suppression (supported versions). Visible pill dimensions unchanged, bounds +4 logical px in each axis for safe stroke rasterization. No task or database changes.
+- Svelte 0 errors/warnings, 64/64 frontend tests, 9/9 Rust tests, production build and complete Edge smoke passed. Checked pill/expanded screenshots and transparent CSS background, margin and contour. Actual Windows DWM rendering still requires owner verification.
+- Owner closed Loaf; native standalone debug build succeeded. Local executable replaced; published V0.1 remains unchanged.
+
+### Island native shape correction — 24 December 2026
+- Owner screenshot confirmed the prior contour change was insufficient: rounded CSS panel with a rectangular translucent native background/shadow. Inspected the locked Tao DWM blur-behind path and Wry transparent WebView initialization. Replaced the transparency-dependent HWND with an opaque surface and real Win32 rounded window region at each size/DPI; suppress nonclient compositor shadow, remove margin and default hover title tooltips. Actual window size restored to visible pill dimensions.
+- Svelte 0 errors/warnings, 64 frontend tests, 10 Rust tests (new actual Windows GDI rounded-region test excludes all four corners at 100%, 125%, 150%, 200% scaling for each mode), production build and full Edge smoke passed. Compositor result on the owner's physical desktop is pending confirmation; browser mock is not evidence of native clipping.
+- Owner closed Loaf; native debug build completed and executable replaced. V0.1 published release unchanged.
+
+### Island squared outline refinement — 24 December 2026
+- Owner reported outline remains visible after native region correction; selected visual workaround: 6 px radius instead of capsule/18 px, 3 px stroke instead of 1.5 px, backing matches stroke; same physical/native and CSS corner geometry for all sizes. No scheduling, storage, size or interaction changes.
+- Svelte 0 errors/warnings, 64 frontend tests, 10 Rust tests, production build and complete Edge smoke passed. Checked screenshots of compact and expanded states; native visual confirmation remains pending.
+- Native compilation reached binary replacement, but Windows denied replacing the running/locked loaf.exe (OS error 5). Await owner closure and retry.
+- Owner closed Loaf; native Tauri debug rebuild completed successfully. Replaced local executable. Owner visual confirmation pending.

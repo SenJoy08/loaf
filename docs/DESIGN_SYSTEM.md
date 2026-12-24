@@ -23,3 +23,13 @@ Desktop maximized first, restore bounds, compact mode; sidebar pin and right pan
 ## Owner refinement (22 December 2026)
 - Right-click on the cork canvas for direct positional Slice capture. Free camera drag on empty cork or middle mouse over the board at any zoom; Fit recovers scattered evidence. Keep the enlarged card-top drag handle for individual movement.
 - Completion uses a large diagonal burgundy-red APPREHENDED stamp across the entire board card, with paper/ink character and readable case state/controls; the portrait itself remains unmodified. The dossier retains readable task data.
+
+## Owner refinement (24 December 2026) — desktop island
+- Chosen hybrid: Toast Strip (184×36 logical resting pill, 104×36 idle) + Timeline (312×150 logical expanded panel). Hover expansion reveals current/upcoming approved session, remaining minutes/progress, next eligible session and capture/inspect controls. Short hover delay; mouse-away collapse. Drag the strip; double-click opens main; right-click reveals controls; Escape collapses. Light/dark share geometry. The countdown reflects scheduled time, not a focus timer.
+- Native window shrinks with the pill, expands toward the top around its bottom-center anchor, clamps to the monitor work area, and persists position separately from SQLite. Near monitor edges the expanded window can shift to fit. Existing V0.1 position is converted on first restore.
+
+- Island contour refinement: use one theme-aware 1.5 px inset rounded stroke with a 2 px transparent perimeter and clipped surface; native window includes that perimeter while retaining previous visible pill dimensions. Suppress Windows DWM frame stroke on supported versions; CSS supplies the entire outline.
+
+- Follow-up owner screenshot invalidated the transparent-perimeter approach: the native compositor still showed a rectangular translucent surface/shadow around the CSS-rounded panel. Replaced transparency with an opaque WebView and real Windows rounded region at each size/DPI, plus nonclient shadow suppression. CSS stroke stays inset, no outer margin or browser title tooltip. This supersedes the earlier transparent-edge refinement.
+
+- Owner requested a more squared-off island when the Windows outline remained visible. All states now use 6 logical px curvature in both CSS and native Win32 region, 3 px theme-aware outline, and an opaque backing matching the stroke. No size/interaction changes.
