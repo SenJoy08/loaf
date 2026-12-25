@@ -4,6 +4,47 @@
 
 **Current checkpoint:** Windows local desktop beta candidate (0.2.0, SQLite schema v12; 25 December 2026). This is an unsigned prerelease, not a signed installer or a production release.
 
+## Download and run Loaf (Windows)
+
+**[Download Loaf for Windows — Releases](https://github.com/SenJoy08/loaf/releases)**
+
+
+**[Download V0.2 beta for Windows (.exe)](https://github.com/SenJoy08/loaf/releases/download/v0.2.0-preview.1/loaf-windows-x64.exe)** · [Release notes and checksum](https://github.com/SenJoy08/loaf/releases/tag/v0.2.0-preview.1)
+
+
+### Quick start (no coding or installation needed)
+
+1. Open the Releases page above and select the newest **Loaf Windows beta** prerelease.
+2. Expand **Assets** and download `loaf-windows-x64.exe`. Do **not** download the automatically generated Source code ZIP or TAR.GZ unless you want to develop Loaf.
+3. Save the EXE somewhere easy to find, such as `Documents\Loaf`. Double-click it to start.
+4. Loaf is an unsigned beta, so Windows may display a publisher or SmartScreen warning. Verify you downloaded it from this exact GitHub repository and optionally check the SHA-256 checksum below. Run it only if you trust the source; do not disable Windows security protections.
+5. On Windows 10/11 x64, Microsoft Edge WebView2 Runtime is required. If Loaf reports that the runtime is missing, install the official [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Loaf.
+6. Start by creating a Slice for something you need to do, or a Loaf for a larger goal. Try the example Investigation Board to learn how cards move, and open Settings for available help.
+
+No Node.js, npm, Rust, Git, account or login is required to use the downloaded EXE. It is portable; no installer or administrator privileges are required in the normal case. Workspace data is saved locally, separately from the executable.
+
+### Updating or closing Loaf
+
+- To fully exit: right-click Loaf in the Windows system tray and choose **Quit Loaf**, if the version includes tray support. Otherwise close its window.
+- Before upgrading, use **Settings → Export local data** (or **Create recovery copy** when available). Quit Loaf, download the new executable, and replace the older EXE. Keep your backups and do not downgrade after a database migration.
+- The current public Windows build is a tester preview, not a signed production installer. Features may vary by release.
+
+### Optional: verify your download
+
+Download `SHA256SUMS.txt` from the **same release** as the EXE, then open PowerShell in the download folder:
+
+```powershell
+Get-FileHash .\loaf-windows-x64.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+Compare the hexadecimal hashes (capitalization is irrelevant). If they differ, discard the download and obtain it again from the official release.
+
+### Need help?
+
+If the executable does not start, ensure you downloaded the EXE rather than the source archive, check that WebView2 Runtime is installed, and confirm there is not already a running Loaf instance in the system tray. For a reproducible issue, [open a GitHub issue](https://github.com/SenJoy08/loaf/issues) including the release version, Windows version and a description or screenshot of the problem. Do not attach private tasks, notes or backup databases.
+
+
 ## What works today
 
 - **Investigation Board:** full-window cork canvas with paper case files, red threads, prerequisite arrows, light/dark agency themes, and contextual floating controls.
@@ -20,13 +61,7 @@
 - **Windows desktop integration:** close to the system tray, double-click to reopen, quick capture and island from the tray menu, explicit Quit Loaf, opt-in sign-in startup, and opt-in native reminders with quiet hours and snooze.
 - **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export and verified SQLite recovery copies. No account, AI, cloud or social service is required.
 
-## Windows tester preview
-
-The [GitHub Releases page](https://github.com/SenJoy08/loaf/releases) contains the public [V0 prerelease](https://github.com/SenJoy08/loaf/releases/tag/v0.0.1-preview.1) (schema v11; does not include the newer local notes checkpoint). Download **loaf-windows-x64.exe** and optionally compare its SHA-256 with SHA256SUMS.txt. The standalone executable requires Windows 10/11 x64 and Microsoft Edge WebView2. It is unsigned, so Windows may warn about the publisher; verify the source and checksum before running. No developer tools are needed on a machine with WebView2. The repository and V0 prerelease are public. No user workspace data is included.
-
-The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.2.0-preview.1. Earlier releases remain unchanged. V0.2 is the local desktop beta candidate; release assets are available only after its workflow succeeds.
-
-## Run locally on Windows
+## Developer setup — run from source on Windows
 
 Requirements: Node.js 24, npm, Rust stable with the Windows MSVC toolchain, Visual Studio C++ Build Tools (Desktop development with C++), and Microsoft Edge WebView2. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
