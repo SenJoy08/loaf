@@ -299,6 +299,30 @@ try{
  await click('[aria-label="Open note QA board note"]');await textButton('Delete note');await textButton('Confirm delete');await settled();
  assert.equal((await readSnapshot()).notes.length,1);
  assert.deepEqual((await readSnapshot()).workspace,notesBefore.workspace);
+ // Test focus state, wall clock, restart and manual Pomodoro transition.
+ const focusBefore=await readSnapshot();
+ await click('[aria-label="Focus"]');await textButton('Start focus');
+ await wait('!!document.querySelector(".active-timer")');
+ await textButton('Pause');await wait('document.querySelector(".state").textContent.includes("paused")');
+ const frozen=await js('document.querySelector(".clock").textContent');await pause(1100);
+ assert.equal(await js('document.querySelector(".clock").textContent'),frozen);
+ await call('Page.reload');await wait('!!document.querySelector(".root-folder")');
+ await click('[aria-label="Focus"]');await wait('document.querySelector(".state")?.textContent.includes("paused")');
+ assert.equal(await js('document.querySelector(".clock").textContent'),frozen);
+ await textButton('Resume');await textButton('Finish session');await wait('document.querySelector(".state").textContent.includes("finished")');
+ await textButton('Start short break');await wait('document.querySelector(".state").textContent.includes("Short break")');
+ await textButton('Discard timer');await textButton('Stopwatch');await textButton('Start focus');
+ await wait('document.querySelector(".dial-core span")?.textContent==="Elapsed"');
+ await textButton('Finish session');await textButton('New timer');
+ assert.deepEqual(await readSnapshot(),focusBefore);
+ // Linked focus completion is explicit; finishing a timer alone cannot mark the task.
+ const focusCase=await js('Array.from(document.querySelectorAll("select")).find(s=>s.getAttribute("aria-label")==="Focus case")?.options[1]?.value');
+ assert.ok(focusCase);
+ await input('[aria-label="Focus case"]',focusCase);await textButton('Countdown');await textButton('Start focus');
+ await textButton('Finish session');await wait('document.querySelector(".state").textContent.includes("finished")');
+ assert.equal((await readSnapshot()).workspace.tasks.find(t=>t.id===focusCase).completed,false);
+ await textButton('Complete Slice');await settled();await wait('JSON.parse(localStorage.getItem("loaf-repository-v1")).snapshot.workspace.tasks.find(t=>t.id==='+JSON.stringify(focusCase)+').completed');
+ await textButton('New timer');
  // Exercise island's separate query entry and read-only bridge via isolated mock.
  await call('Page.addScriptToEvaluateOnNewDocument',{source:`window.__islandCalls=[];window.__TAURI__={core:{invoke:async(cmd,args)=>{window.__islandCalls.push({cmd,args});if(cmd==='island_read')return {theme:'dark',available:true,card:{id:'test-case',title:'Island test case',label:'In session',start:Math.floor(Date.now()/60000),end:Math.floor(Date.now()/60000)+25},next:{id:'next-case',title:'Next test case',label:'Next session',start:Math.floor(Date.now()/60000)+35,end:Math.floor(Date.now()/60000)+60}};if(cmd==='island_action')return;throw new Error('Unexpected island command '+cmd)}}};`});
  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/?island=1'});await wait('document.querySelector(".island.dark")?.textContent.includes("Island test case")');
@@ -321,6 +345,39 @@ try{
  await wait('window.__islandCalls.some(x=>x.cmd==="island_action"&&x.args.action==="hide")');
  assert.deepEqual(await js('window.__islandCalls.filter(x=>x.cmd==="island_action").map(x=>x.args.action)'),['expand','collapse','expand','inspect','capture','reset','collapse','hide']);
  assert.ok(await js('window.__islandCalls.every(x=>["island_read","island_action"].includes(x.cmd))'));
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.search.includes('capture=1')){window.__captureCalls=[];let receipt=null;window.__TAURI__={core:{invoke:async(cmd,args)=>{window.__captureCalls.push({cmd,args});if(cmd==='capture_read')return {context:{theme:'dark',available:true,loaves:[{id:'example',title:'Test Loaf'}]},receipt};if(cmd==='capture_submit'){receipt={id:args.request.id,status:'queued',message:'Waiting for Loaf.'};setTimeout(()=>{receipt={id:args.request.id,status:'saved',message:'Saved locally.'}},500);return;}if(cmd==='capture_hide')return;throw new Error(cmd)}}}}`});
+ await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/?capture=1'});await wait('!!document.querySelector(".capture-window.dark")');
+ assert.equal(await js('document.querySelectorAll(".app").length'),0);
+ await input('#quick-title','Quick capture QA');await textButton('Save Slice');
+ await wait('document.querySelector(".capture-window").textContent.includes("Saved locally.")');
+ assert.equal(await js('document.querySelector("#quick-title").value'),'');
+ await textButton('Brain Dump');await input('#quick-dump','Read 45m @tomorrow');await textButton('Capture batch');
+ await wait('document.querySelector(".capture-window").textContent.includes("Saved locally.")');
+ assert.equal(await js('document.querySelector("#quick-dump").value'),'');
+ await textButton('Hide · Esc');
+ assert.deepEqual(await js('window.__captureCalls.filter(x=>x.cmd==="capture_submit").map(x=>x.args.request.input.kind)'),['slice','batch']);
+ assert.ok(await js('window.__captureCalls.every(x=>["capture_read","capture_submit","capture_hide"].includes(x.cmd))'));
+ // Focus mode island is independently clocked and pause/resume commands carry the timer identity.
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.search.includes('focusQA')){window.__focusCalls=[];window.__TAURI__={core:{invoke:async(cmd,args)=>{window.__focusCalls.push({cmd,args});if(cmd==='island_read')return {theme:'dark',available:true,card:null,next:null,focus:{title:'Focus QA',timer:{id:'focus-test',taskId:null,mode:'countdown',phase:'work',round:1,workMinutes:25,breakMinutes:5,longBreakMinutes:15,elapsedMs:0,runningSince:Date.now()-60000,finished:false}}};if(cmd==='island_action')return;throw new Error(cmd)}}}}`});
+ await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/?island=1&focusQA=1'});await wait('document.querySelector(".island")?.textContent.includes("Focus QA")');
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:80,y:18});await wait('!!document.querySelector(".focus-clock")');
+ await textButton('Pause');await wait('window.__focusCalls.some(x=>x.args?.action==="focus-pause"&&x.args.id==="focus-test")');
+ await textButton('Focus');await wait('window.__focusCalls.some(x=>x.args?.action==="focus-open")');
+ // Windows Settings use native commands; the mock never changes the actual registry or notification area.
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.search.includes('desktopQA')){window.__desktopCalls=[];let prefs={keepRunning:true,notifications:false,quietStart:1320,quietEnd:420},startup=false,snooze=0;window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(cmd,args)=>{window.__desktopCalls.push({cmd,args});if(cmd==='load_workspace')return {revision:1,snapshot:{workspace:{version:1,tasks:[],theme:'light',pinned:true},today:{},all:{},links:[]}};if(cmd==='desktop_status')return {prefs,trayReady:true,startupEnabled:startup,startupCurrent:startup,snoozeUntil:snooze,error:null};if(cmd==='desktop_preferences'){prefs=args.prefs;return;}if(cmd==='desktop_startup'){startup=args.enabled;return;}if(cmd==='desktop_snooze'){snooze=args.minutes?Date.now()+args.minutes*60000:0;return;}if(cmd==='backup_workspace')return 'loaf-recovery-test.sqlite3';if(cmd==='desktop_test'||cmd==='desktop_exit'||cmd==='desktop_publish'||cmd==='island_publish'||cmd==='capture_publish')return;if(cmd==='capture_take')return null;if(cmd==='capture_shortcut')return {choice:'space',registered:true,message:'Registered'};throw new Error(cmd)}}}}`});
+ await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/?desktopQA=1'});await wait('!!document.querySelector(".app")');
+ await click('[aria-label="Settings"]');await wait('document.querySelector(".desktop-panel")?.textContent.includes("System tray is available")');
+ await js('Array.from(document.querySelectorAll(".desktop-panel label")).find(l=>l.textContent.includes("Windows reminders")).querySelector("input").click()');
+ await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_preferences"&&x.args.prefs.notifications)');
+ await wait('!document.querySelector(".desktop-panel button").disabled');
+ await js('Array.from(document.querySelectorAll(".desktop-panel label")).find(l=>l.textContent.includes("Launch Loaf")).querySelector("input").click()');
+ await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_startup"&&x.args.enabled)');
+ await wait('!document.querySelector(".desktop-panel button").disabled');
+ await textButton('Test notification');await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_test")');
+ await wait('!document.querySelector(".desktop-panel button").disabled');await textButton('Snooze 10 min');await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_snooze"&&x.args.minutes===10)');
+ await wait('!document.querySelector(".desktop-panel button").disabled');await textButton('Clear snooze');await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_snooze"&&x.args.minutes===0)');
+ await textButton('Create recovery copy');await wait('document.body.textContent.includes("Verified recovery copy saved: loaf-recovery-test.sqlite3")');
+ await textButton('Quit Loaf');await wait('window.__desktopCalls.some(x=>x.cmd==="desktop_exit")');
  assert.deepEqual(errors,[]);
- console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera, assisted calendar approval/undo, context-menu lock/recovery/restart, date and wheel controls, real pointer Agenda and Hourly grid drag/reload; note creation, Markdown safety, links, search, pointer drag, restart and deletion.');
+ console.log('Edge smoke passed: all/individual Loaves, real capture, persisted dependency and blocked completion, dark viewport nonrepeating lighting, pan, group drag and restart, campaign closure/reopen, recurring occurrence, safe Loaf rename/delete, batch capture/undo/review/reload, deadline time, editable multi-session recipe and persisted template; full-screen canvas, contextual menu, selective link action, Return camera, assisted calendar approval/undo, context-menu lock/recovery/restart, date and wheel controls, real pointer Agenda and Hourly grid drag/reload; note creation, Markdown safety, links, search, pointer drag, restart and deletion; quick capture and focus timer controls, reload and island bridge.');
 }catch(e){console.error(e);process.exitCode=1;}finally{try{ws?.close()}catch{};browser?.kill();server.close();}

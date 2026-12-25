@@ -95,3 +95,15 @@ The island projection includes two eligible approved sessions and updates the ac
 
 ### Native island contour correction
 The owner screenshot showed a rectangular composited surface outside the rounded CSS card. Verified the locked Tao Windows implementation enables DwmEnableBlurBehindWindow for transparent windows and Wry passes alpha-zero WebView background; disabling only DWM border color was not enough. The island now uses an opaque native window and actual SetWindowRgn rounded shape (capsule or 18 logical px radius), applied on placement, resize and DPI changes. No invisible padding/transparent background, non-client DWM stroke/shadow disabled where supported; Win32 region clipping owns the outside silhouette. No added dependency or schema change.
+
+### Global capture (Slice 12)
+Windows RegisterHotKey is owned by a small native worker thread that unregisters on preference change and exit. No keyboard hook or dependency is introduced. The capture WebView is separate from the main workspace and its capability permits only scoped read, submit and hide commands. An in-memory mailbox claims each request once and requires a matching receipt; the main WebView validates the payload using existing task/Brain Dump rules, passes the change through its existing repository commit queue and acknowledges only after the transaction completes. No schema migration. Unsaved drafts are session-only; the main window must remain running until the tray milestone.
+
+### Focus (Slice 13)
+Pure timestamp-based FocusTimer state with validated per-WebView local preference persistence. Only the main WebView owns timer changes; the island consumes its projection and emits ID-scoped pause/resume actions. Timer state is independent from approved calendar sessions and task estimates. Explicit completion reuses the normal task/XP transaction. No session logs, SQLite migration or notification service yet.
+
+### Windows desktop integration (Slice 14)
+A native message window and Shell_NotifyIcon implement the system tray and evaluate projected reminder candidates using a two-second Windows timer. The main WebView owns the workspace, publishes only bounded task/session/focus reminder metadata and handles the quit request after queued saves and capture acknowledge. The tray worker owns notification-area controls, per-user opt-in Run registry startup, snooze, quiet-hour enforcement and locally persisted deduplication. No OS startup configuration is changed on build or by default. The native session-scoped mutex avoids duplicate app processes. Close-to-tray preserves the main WebView; a failed tray initialization leaves main visible and closing requests an actual quit.
+
+### Beta recovery copies
+The main-window-only backup_workspace command creates a unique SQLite image using VACUUM INTO, then opens it read-only, checks SQLite integrity and compares the full loaded snapshot and revision to the confirmed original. The current workspace stays untouched. JSON export is not an import/restore UI; offline database recovery procedure is documented in README.

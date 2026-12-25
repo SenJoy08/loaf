@@ -1,7 +1,8 @@
+import type {FocusTimer} from './focus.ts';
 import type {Snapshot} from './repository.ts';
 import {deadlineLabel,isToday,localDay,unmetPrerequisites} from './tasks.ts';
 export type IslandCard={id:string;title:string;label:string;start?:number;end?:number};
-export type IslandState={theme:'light'|'dark';card:IslandCard|null;next:IslandCard|null;available:boolean};
+export type IslandState={theme:'light'|'dark';card:IslandCard|null;next:IslandCard|null;available:boolean;focus?:{timer:FocusTimer;title:string}|null};
 export function islandState(s:Snapshot,now=Date.now(),available=true):IslandState {
  const result:IslandState={theme:s.workspace.theme,card:null,next:null,available};
  if(!available)return result;

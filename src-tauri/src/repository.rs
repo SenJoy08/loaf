@@ -883,6 +883,22 @@ pub fn save(conn: &mut Connection, expected: i64, snapshot: &Snapshot) -> Result
     tx.commit().map_err(err)?;
     Ok(revision)
 }
+// Create a standalone SQLite recovery image from a consistent database snapshot,
+// not a raw copy of the live file (which may have a pending journal).
+pub fn recovery_copy(conn: &mut Connection, target: &Path) -> Result<Stored> {
+    let original = load(conn)?.ok_or("Workspace not initialized")?;
+    if target.exists() { return Err("Recovery image already exists".into()); }
+    let filename = target.to_str().ok_or("Invalid recovery image path")?;
+    conn.execute("VACUUM INTO ?1", [filename]).map_err(err)?;
+    let mut image = Connection::open_with_flags(target, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+    let check: String = image.pragma_query_value(None, "quick_check", |r| r.get(0)).map_err(err)?;
+    if check != "ok" { return Err("Recovery image failed SQLite integrity check".into()); }
+    let copy = load(&mut image)?.ok_or("Recovery image is empty")?;
+    if serde_json::to_value(&original).map_err(err)? != serde_json::to_value(&copy).map_err(err)? {
+        return Err("Workspace changed while making recovery image; retry after saving".into());
+    }
+    Ok(copy)
+}
 pub fn export(conn: &mut Connection) -> Result<serde_json::Value> {
     let tx = conn.transaction().map_err(err)?;
     let data = read(&tx)?.ok_or("Workspace not initialized")?;
@@ -898,6 +914,25 @@ pub fn export(conn: &mut Connection) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_image_preserves_committed_workspace_and_rejects_overwrite() {
+        let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir=std::env::temp_dir();
+        let live=dir.join(format!("loaf-live-{stamp}.sqlite3"));
+        let image=dir.join(format!("loaf-recovery-{stamp}.sqlite3"));
+        let mut conn=open(&live).unwrap();
+        initialize(&mut conn,fixture(),"{}".into()).unwrap();
+        let original=load(&mut conn).unwrap().unwrap();
+        let backup=recovery_copy(&mut conn,&image).unwrap();
+        assert_eq!(serde_json::to_value(&backup).unwrap(),serde_json::to_value(&original).unwrap());
+        assert!(recovery_copy(&mut conn,&image).is_err());
+        let mut newer=fixture();newer.workspace.tasks[0].title="Newer".into();
+        save(&mut conn,original.revision,&newer).unwrap();
+        let reopened=read_existing(&image).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(reopened).unwrap(),serde_json::to_value(original).unwrap());
+        assert_eq!(load(&mut conn).unwrap().unwrap().snapshot.workspace.tasks[0].title,"Newer");
+        drop(conn);std::fs::remove_file(live).unwrap();std::fs::remove_file(image).unwrap();
+    }
     fn fixture() -> Snapshot {
         serde_json::from_value(serde_json::json!({
         "workspace":{"version":1,"theme":"dark","pinned":false,"tasks":[{"id":"a","title":"Review","createdAt":"2026-12-22T00:00:00Z","due":null,"minutes":45,"completed":true},{"id":"b","title":"Practice","createdAt":"2026-12-22T00:00:00Z","due":null,"minutes":null,"completed":false}]},

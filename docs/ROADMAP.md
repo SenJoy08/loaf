@@ -14,10 +14,10 @@ Status keys: DONE = verified against stated gate; STARTED = not yet fully verifi
 | 09 | Calendar + recovery | Fixed/locked/protected time never moved, deadline failure visible | STARTED |
 | 10 | Notes | Lightweight notes and links, persistent | STARTED |
 | 11 | External island | Native window, drag/restore above taskbar, monitor tests | STARTED |
-| 12 | Global capture | Shortcut works outside app, avoids conflicts | NEXT |
-| 13 | Focus | Countdown, stopwatch, Pomodoro, pause/resume | NEXT |
-| 14 | Desktop integration | Tray/startup/reminders controls validated | NEXT |
-| 15 | Local desktop beta | Offline complete loop and restart, actual Windows QA | NEXT |
+| 12 | Global capture | Shortcut works outside app, avoids conflicts | DONE |
+| 13 | Focus | Countdown, stopwatch, Pomodoro, pause/resume | DONE |
+| 14 | Desktop integration | Tray/startup/reminders controls validated | DONE |
+| 15 | Local desktop beta | Offline complete loop and restart, actual Windows QA | STARTED |
 | 16–22 | Cloud auth/sync, Google Calendar, website, social, archive | Offline replay, RLS, OAuth, scoring and cross-device checked | LATER |
 | 23–28 | Android companion/APK | Signed install, mobile UX, offline/reconnect, native notifications | LATER |
 ## Gate discipline
@@ -242,3 +242,44 @@ Next verification: from the project directory in a regular Windows PowerShell (n
 - Svelte 0 errors/warnings, 64 frontend tests, 10 Rust tests, production build and complete Edge smoke passed. Checked screenshots of compact and expanded states; native visual confirmation remains pending.
 - Native compilation reached binary replacement, but Windows denied replacing the running/locked loaf.exe (OS error 5). Await owner closure and retry.
 - Owner closed Loaf; native Tauri debug rebuild completed successfully. Replaced local executable. Owner visual confirmation pending.
+
+## Slice 12 - Global capture (24 December 2026)
+- Pre-milestone checkpoint: the island refinements were published to GitHub main as 30c3d6d before starting this work.
+- Native Windows shortcut: Ctrl + Alt + Space by default; alternative Ctrl + Alt + L or disabled, saved locally. Windows reports registration conflicts rather than silently intercepting keyboard input. Only the selected combination is registered.
+- An independent always-on-top capture window opens without raising the workspace, with Slice metadata, shared date/time pickers, Brain Dump, local theme and active Loaves. Escape or close hides it; the draft remains in memory while Loaf runs.
+- The capture window has no repository permissions. It sends a validated request to the main window's serial save queue and clears the submitted draft only after a matching successful SQLite acknowledgement. Batch review and revision-safe undo use existing Inbox behavior. No schema change, new dependency, cloud, AI or social work.
+- Native gate pending: from a regular Windows desktop, minimize Loaf, invoke the shortcut from another application, save a Slice and batch, verify Inbox and restart, try alternative/disabled shortcuts and island + Slice. Closing the main window exits Loaf; tray/startup remain Slice 14.
+- Automated verification: Svelte check 0 errors/warnings; 68/68 frontend tests including single and batch capture validation; 11/11 Rust tests including the native mailbox; static build and full isolated Edge smoke passed, including capture window, mocked save acknowledgement and isolation from workspace commands.
+- Native Tauri debug compilation reached binary replacement, but Windows denied removal of loaf.exe (OS error 5). Await owner closure and retry; actual Windows shortcut gate remains pending.
+- Owner closed Loaf; the offline Tauri debug rebuild succeeded and replaced the executable. Ready for manual native shortcut and persistence verification; the pre-milestone GitHub checkpoint and V0.1 release are unchanged.
+
+## Slice 13 - Focus (24 December 2026)
+- Owner confirmed global capture checkpoint and requested next milestone. Slice 12 gate accepted by owner.
+- Added a dedicated Focus room and direct entry from available case details. Choose Countdown, Stopwatch, or configurable Pomodoro (25/5/15 minute defaults, long break after every fourth round). Only one timer can run; explicit pause/resume, finish, discard and manual break/next round controls.
+- Elapsed time is derived from timestamps, not accumulated ticks, and paused time is excluded. The active timer is persisted in a validated per-WebView local preference record (not a task record or schema migration); running time includes sleep/closed time until the limit, including across restart. Current timer only, not a session analytics history or exported SQLite field. If local preference persistence fails, display the error.
+- Timer completion never automatically changes a task, schedule, or XP. A finished work phase offers explicit Complete Slice using existing prerequisite and reward logic. Island shows focus timer in the existing shape, retains schedule information, allows pause/resume without raising main; Collapse to island minimizes main. No new dependencies, artwork, audio, cloud, social services or schema migration. Native background notifications, tray and startup remain Slice 14.
+- Native gate pending: test all modes, pause/resume, finish and restart, linked case completion, collapse/island control while minimized and return to Focus. Verify timer not confused with calendar session countdown.
+- Verified: Svelte check 0 errors/warnings, 73 frontend tests, 11 Rust tests, production frontend build and extended Edge smoke all passed. Focus smoke covers start, pause/frozen clock, reload, resume, finish, manual break, stopwatch, unchanged workspace and mocked focus island pause/return. Physical Windows native gate is separate.
+
+- Linked case regression passed: finishing focus alone did not complete the selected case; explicit Complete Slice then saved the task as complete. Native Tauri build compiled but Windows denied replacement of loaf.exe (OS error 5); await closure and retry.
+
+- Owner closed Loaf; offline Tauri debug rebuild succeeded and replaced the local executable. Native focus and island interaction verification remains pending.
+
+## Slice 14 - Desktop integration (24 December 2026)
+- Owner confirmed focus modes, pause/resume, collapse, island and restart; accepted Slice 13.
+- Native Windows notification-area icon uses embedded executable artwork (fallback Windows app icon), double-click Open Loaf and right-click Open, Quick capture, Show island, Snooze reminders 10 min and Quit Loaf. Closing main hides it only when the tray is available and Keep running is enabled; explicit Quit waits for the main repository queue and pending capture to drain. Windows Explorer restart re-adds the icon. A session-scoped named mutex prevents duplicate instances; normal relaunch requests the existing main window.
+- Startup is opt-in through Settings. Current-user Run registry entry contains the quoted actual executable path and --background flag; disable removes only Loaf entry. If executable moved, the UI can repair the entry. Background launch avoids showing main unless tray setup fails. No startup entry is written merely by building/running.
+- Reminders are opt-in, initially off; default quiet hours 22:00–07:00, editable (equal times disable). Native clock evaluates timestamped projections for approved session approaching/start, timed deadline approaching/due, date-only due and overdue daily, plus completed countdown/Pomodoro phases. Completed/deleted tasks and blocked session candidates excluded; deadline reminders may include blocked tasks. One notification per candidate, at least 30 seconds between deliveries, seven-day receipt retention and one re-delivery of last valid item after snooze; native test notification bypasses quiet hours by explicit action. Snooze 10 min or clear in Settings. Windows notification-area balloons are OS-managed; Focus Assist/notification suppression can prevent display. No claim of guaranteed delivery, no notification when process quits. Collision/social/streak reminders, native action center buttons and startup onboarding are deferred.
+- Native desktop preferences/receipts are separate local JSON, no SQLite migration. No cloud, AI, social or artwork change. The Windows API binding windows-sys 0.61.2 was already locked/transitive; now direct with the specific Win32 features, no new external version.
+- Native gate: close with Keep running enabled; verify tray, global capture while main hidden, duplicate launch, open/quit, disable keep-running, test native notification, reminder/snooze/quiet time, opt in/out startup and verify logon behavior. Test startup only after explicit permission/toggle; test existing Windows notification settings.
+- Automated verification: Svelte check zero errors/warnings; 77 frontend tests and 12 locked Rust tests passed; production build and full Edge smoke passed including native-settings mock (notification opt-in, startup opt-in, test notification command, snooze/clear and explicit quit). Tests did not change the actual startup registry or send desktop notifications. Native interaction gate still pending.
+
+- Offline standalone Tauri debug build succeeded and replaced the local executable. Ordinary Windows tray, registry, notification and hidden-window capture verification remains pending. Use Quit Loaf rather than X before future builds.
+
+## Slice 15 - Local desktop beta (25 December 2026)
+- Owner confirmed desktop integration and requested the local beta checkpoint. Version 0.2.0 with unchanged schema v12 and application identifier.
+- Audit found no direct SQLite recovery image and unnecessary focus-room clock updates outside Focus. Added Settings Create recovery copy: SQLite VACUUM INTO to a new timestamped path, read-only quick_check and exact snapshot/revision verification. Existing JSON export remains separate; recovery requires explicit offline replacement of a copy with app fully quit, documented in README. No silent overwrite, new schema, or cloud dependency.
+- Focus clock updates only when a timer is present and Focus is visible; island uses independent wall clock. No scoring/scheduling changes.
+- Windows release workflow is versioned to v0.2.0-preview.1, preserves earlier tags, runs locked checks/tests, Edge regression, builds standalone unsigned x64 executable and publishes checksum. Fresh physical Windows install and manual recovery exercise remain owner/tester gates; signed installer and guided restore are deferred.
+- Automated verification: zero Svelte diagnostics; 77 frontend tests; 13 Rust tests (new recovery image restart, original snapshot equality, overwrite rejection and independent later write); production frontend and Edge regression passed. Offline standalone V0.2 debug build succeeded and replaced loaf.exe. Local npm audit could not access registry DNS; connected OSV scan of all 93 npm lock entries including dev dependencies detected a version-bump mismatch in one transitive lockfile entry, corrected to its original pinned release and rescanned: zero known vulnerabilities and no flagged identity mismatches. npm ls --all passed. Rust advisory scan is not verified.
+- Beta release remains a candidate until GitHub workflow succeeds and the owner/testers verify recovery copy, clean installation and normal Windows use. Source and binary publication do not imply physical-device beta gate completion.

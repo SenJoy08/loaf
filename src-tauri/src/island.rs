@@ -6,14 +6,15 @@ use tauri::{Emitter,Manager,PhysicalPosition,PhysicalSize,WebviewWindow};
 #[serde(rename_all="camelCase")]
 pub struct Card { id:String,title:String,label:String,#[serde(skip_serializing_if="Option::is_none")] start:Option<f64>,#[serde(skip_serializing_if="Option::is_none")] end:Option<f64> }
 #[derive(Clone,Serialize,Deserialize)]
-pub struct Projection { theme:String,card:Option<Card>,#[serde(default)] next:Option<Card>,available:bool }
-impl Default for Projection { fn default()->Self{ Self{theme:"light".into(),card:None,next:None,available:false} } }
+pub struct Projection { theme:String,card:Option<Card>,#[serde(default)] next:Option<Card>,available:bool,#[serde(default)] focus:Option<serde_json::Value> }
+impl Default for Projection { fn default()->Self{ Self{theme:"light".into(),card:None,next:None,available:false,focus:None} } }
 #[derive(Default)]
 pub struct Island(pub Mutex<Projection>);
 fn require(w:&WebviewWindow,label:&str)->Result<(),String>{if w.label()==label{Ok(())}else{Err("Window not authorized for island operation".into())}}
 fn err(e:impl std::fmt::Display)->String{e.to_string()}
 fn location(w:&WebviewWindow)->Result<PathBuf,String>{Ok(w.app_handle().path().app_data_dir().map_err(err)?.join("island-anchor.json"))}
 fn anchor(pos:PhysicalPosition<i32>,size:PhysicalSize<u32>)->[i32;2]{[pos.x.saturating_add((size.width/2) as i32),pos.y.saturating_add(size.height as i32)]}
+pub fn save_for_exit(app:&tauri::AppHandle){if let Some(w)=app.get_webview_window("island"){if w.is_visible().unwrap_or(false){save_position(&w);}}}
 fn save_position(w:&WebviewWindow){if let (Ok(path),Ok(p),Ok(s))=(location(w),w.outer_position(),w.outer_size()){if let Ok(bytes)=serde_json::to_vec(&anchor(p,s)){let _=fs::write(path,bytes);}}}
 fn clamp_axis(value:i32,origin:i32,extent:u32,size:u32)->i32{let max=(origin as i64+(extent.saturating_sub(size)) as i64).min(i32::MAX as i64) as i32;value.clamp(origin,max)}
 fn anchored_position(a:[i32;2],size:PhysicalSize<u32>,origin:PhysicalPosition<i32>,area:PhysicalSize<u32>)->PhysicalPosition<i32>{
@@ -106,7 +107,7 @@ fn resize(w:&WebviewWindow,dims:(u32,u32))->Result<(),String>{
  place(w,Some(a),Some(dims))
 }
 #[tauri::command]
-pub fn island_show(window:WebviewWindow)->Result<(),String>{require(&window,"main")?;let i=window.app_handle().get_webview_window("island").ok_or("Island unavailable")?;if !i.is_visible().map_err(err)?{position(&i,true)?;i.show().map_err(err)?;}Ok(())}
+pub fn island_show(window:WebviewWindow,minimize:Option<bool>)->Result<(),String>{require(&window,"main")?;let i=window.app_handle().get_webview_window("island").ok_or("Island unavailable")?;if !i.is_visible().map_err(err)?{position(&i,true)?;i.show().map_err(err)?;}if minimize.unwrap_or(false){window.minimize().map_err(err)?;}Ok(())}
 #[tauri::command]
 pub fn island_publish(window:WebviewWindow,store:tauri::State<Island>,state:Projection)->Result<(),String>{require(&window,"main")?;if !matches!(state.theme.as_str(),"light"|"dark"){return Err("Invalid theme".into())}*store.0.lock().map_err(err)?=state;Ok(())}
 #[tauri::command]
@@ -121,7 +122,9 @@ pub fn island_action(window:WebviewWindow,action:String,id:Option<String>)->Resu
  "drag"=>window.start_dragging().map_err(err),
  "reset"=>{position(&window,false)?;save_position(&window);Ok(())},
  "hide"=>{save_position(&window);window.hide().map_err(err)},
- "open"|"inspect"|"capture"=>{let main=window.app_handle().get_webview_window("main").ok_or("Main workspace unavailable")?;main.show().map_err(err)?;main.unminimize().map_err(err)?;main.set_focus().map_err(err)?;if action!="open"{main.emit_to("main","island-action",Action{action,id}).map_err(err)?;}Ok(())},
+ "capture"=>crate::global_capture::show_capture(window.app_handle()),
+ "focus-pause"|"focus-resume"=>{let main=window.app_handle().get_webview_window("main").ok_or("Main workspace unavailable")?;main.emit_to("main","island-action",Action{action,id}).map_err(err)},
+ "open"|"inspect"|"focus-open"=>{let main=window.app_handle().get_webview_window("main").ok_or("Main workspace unavailable")?;main.show().map_err(err)?;main.unminimize().map_err(err)?;main.set_focus().map_err(err)?;if action!="open"{main.emit_to("main","island-action",Action{action,id}).map_err(err)?;}Ok(())},
  _=>Err("Unknown island action".into())}}
 pub fn window_event(window:&tauri::Window,event:&tauri::WindowEvent){
  if window.label()=="island" {if let Some(i)=window.app_handle().get_webview_window("island"){

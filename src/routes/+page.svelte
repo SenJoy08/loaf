@@ -1,8 +1,15 @@
 <script lang="ts">
  import { onMount } from 'svelte';
  import Island from '../lib/Island.svelte';
+ import DesktopSettings from '../lib/DesktopSettings.svelte';
+ import {remindersFor} from '../lib/desktop';
+ import FocusRoom from '../lib/FocusRoom.svelte';
+ import {focusKey,readFocus,startFocus,controlFocus,type FocusTimer,type FocusConfig,type FocusAction} from '../lib/focus';
+ import GlobalCapture from '../lib/GlobalCapture.svelte';
+ import {applyExternalCapture,type CaptureRequest,type ShortcutChoice,type ShortcutStatus} from '../lib/globalCapture';
  import {desktopBridge,islandState} from '../lib/island';
  const islandMode=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('island')==='1';
+ const captureMode=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('capture')==='1';
  const desktop=desktopBridge();
  let islandError=$state('');
  async function openIsland(){try{await desktop?.core.invoke('island_show');islandError='';}catch(e){islandError=String(e);}}
@@ -30,7 +37,7 @@
  let todayView: 'board'|'list' = $state('board');
  let example = $state(false);
  let titleInput = $state<HTMLInputElement>();
- const nav = [['Today','◷'],['Inbox','▤'],['All Slices','☷'],['Calendar','▦'],['Investigation Board','◇'],['Notes','▧'],['Shared Loaves','♧'],['Friends','◎'],['Archive','▣'],['Settings','⚙']];
+ const nav = [['Today','◷'],['Inbox','▤'],['All Slices','☷'],['Calendar','▦'],['Focus','◷'],['Investigation Board','◇'],['Notes','▧'],['Shared Loaves','♧'],['Friends','◎'],['Archive','▣'],['Settings','⚙']];
  let day = $state(localDay());
  let stats=$derived(progressionStats(progression,day));
  const exampleSeed = [
@@ -84,6 +91,22 @@
    if(selected&&page!=='Archive'&&['Today','All Slices','Investigation Board'].includes(page)&&(archivedIds.has(selected)||archiveTaskIds.has(selected)))selected=null;
  });
 
+ let focusTimer=$state<FocusTimer|null>(null),focusNow=$state(Date.now()),focusChoice=$state(''),focusError=$state('');
+ let focusEligible=$derived(tasks.filter(t=>!t.completed&&!archiveTaskIds.has(t.id)&&!unmetPrerequisites(t.id,tasks,dependencies).length));
+ let focusTask=$derived(tasks.find(t=>t.id===focusTimer?.taskId));
+ function storeFocus(next:FocusTimer|null){
+   focusTimer=next;focusNow=Date.now();focusError='';
+   try{if(next)localStorage.setItem(focusKey,JSON.stringify(next));else localStorage.removeItem(focusKey);}catch{focusError='Timer is active, but its state could not be saved for restart.';}
+ }
+ function beginFocus(c:FocusConfig){
+   if(focusTimer||!ready||damaged)return;
+   if(c.taskId&&!focusEligible.some(t=>t.id===c.taskId)){focusError='Choose an available Slice or Crumb.';return;}
+   try{storeFocus(startFocus(c,Date.now()));}catch(e){focusError=String(e);}
+ }
+ function focusAction(action:FocusAction,id?:string){if(focusTimer&&(!id||focusTimer.id===id))storeFocus(controlFocus(focusTimer,action,Date.now()));}
+ function openFocus(id=''){focusChoice=id;changePage('Focus');}
+ async function collapseFocus(){try{await desktop?.core.invoke('island_show',{minimize:true});}catch(e){focusError=String(e);}}
+ function completeFocus(){if(focusTask&&!focusTask.completed&&focusEligible.some(t=>t.id===focusTask?.id)&&!pending&&!damaged)toggle(focusTask);}
  let blockedIds = $derived(tasks.filter(t=>unmetPrerequisites(t.id,tasks,dependencies).length>0).map(t=>t.id));
  let filtered = $derived(tasks.filter(t=>(page==='Archive'?archiveTaskIds.has(t.id):!archiveTaskIds.has(t.id))&&(!loafFilter || (loafFilter===BASKET_NODE ? !loafOf(t,tasks) : loafOf(t,tasks)===loafFilter))));
  let visible = $derived(page === 'Today' ? filtered.filter(t => isToday(t, day)) : filtered);
@@ -141,19 +164,72 @@
    ready=true;
  }
  onMount(() => {
-   if(islandMode)return;
+   if(islandMode||captureMode)return;
+   try{focusTimer=readFocus(localStorage.getItem(focusKey));}catch{focusError="Saved timer could not be read.";}
+   const focusTick=setInterval(()=>{if(focusTimer&&page==="Focus")focusNow=Date.now();},500);
    void loadStorage();
-   const interval = setInterval(() => {day=localDay();publishIsland();},15000);
+   const interval = setInterval(() => {day=localDay();publishIsland();publishReminders();},15000);
    let unlisten:(()=>void)|undefined;let disposed=false;
    if(desktop)void desktop.event.listen<{action:string;id?:string}>('island-action',({payload})=>{
+     if(payload.action==='focus-pause'||payload.action==='focus-resume'){focusAction(payload.action==='focus-pause'?'pause':'resume',payload.id);return;}
      if(capturing||noteDraft)return;
+     if(payload.action==='focus-open'){openFocus();return;}
      if(payload.action==='capture'&&ready&&!damaged){changePage('Today');capture();}
      if(payload.action==='inspect'&&tasks.some(t=>t.id===payload.id)){changePage('Investigation Board');selected=payload.id??null;}
    }).then(fn=>{if(disposed)fn();else unlisten=fn;}).catch(e=>islandError=String(e));
-   return () => {disposed=true;clearInterval(interval);unlisten?.();};
+   let quitUnlisten:(()=>void)|undefined;
+   if(desktop)void desktop.event.listen('desktop-quit',()=>void quitDesktop()).then(fn=>{if(disposed)fn();else quitUnlisten=fn;}).catch(e=>captureDesktopError=String(e));
+   let captureUnlisten:(()=>void)|undefined;
+   if(desktop)void desktop.event.listen('capture-request',()=>void drainExternalCapture()).then(fn=>{if(disposed)fn();else captureUnlisten=fn;}).catch(e=>captureDesktopError=String(e));
+   const captureTimer=setInterval(()=>{void drainExternalCapture();if(page==='Settings')void refreshShortcut();},1500);
+   return () => {disposed=true;clearInterval(interval);clearInterval(captureTimer);clearInterval(focusTick);unlisten?.();captureUnlisten?.();quitUnlisten?.();};
  });
- function publishIsland(){if(desktop&&!islandMode&&ready&&!pending)void desktop.core.invoke('island_publish',{state:islandState(snapshot,Date.now(),!damaged)}).catch(e=>islandError=String(e));}
- $effect(()=>{snapshot;ready;pending;damaged;publishIsland();});
+ let quitting=false;
+ async function quitDesktop(){
+   if(!desktop||quitting)return;quitting=true;
+   try{
+     while(drainingCapture||pending){if(pending)await tail;else await new Promise(r=>setTimeout(r,50));}
+     await drainExternalCapture();
+     while(pending)await tail;
+     await desktop.core.invoke('desktop_exit');
+   }catch(e){captureDesktopError=String(e);quitting=false;}
+ }
+ function publishReminders(){if(desktop&&!islandMode&&!captureMode&&ready&&!pending)void desktop.core.invoke('desktop_publish',{reminders:damaged?[]:remindersFor(snapshot,focusTimer,Date.now())}).catch(e=>captureDesktopError=String(e));}
+ $effect(()=>{snapshot;focusTimer;ready;pending;damaged;publishReminders();});
+ function publishIsland(){if(desktop&&!islandMode&&!captureMode&&ready&&!pending)void desktop.core.invoke('island_publish',{state:{...islandState(snapshot,Date.now(),!damaged),focus:focusTimer?{timer:focusTimer,title:focusTask?.title??'Unassigned focus'}:null}}).catch(e=>islandError=String(e));}
+ $effect(()=>{snapshot;ready;pending;damaged;focusTimer;focusTask;publishIsland();});
+ let shortcut=$state<ShortcutStatus|null>(null),captureDesktopError=$state('');
+ let drainingCapture=false;
+ async function refreshShortcut(){if(!desktop)return;try{shortcut=await desktop.core.invoke<ShortcutStatus>('capture_shortcut');}catch(e){captureDesktopError=String(e);}}
+ async function setShortcut(choice:ShortcutChoice){try{captureDesktopError='';await desktop?.core.invoke('capture_set_shortcut',{choice});await refreshShortcut();}catch(e){captureDesktopError=String(e);}}
+ async function openGlobalCapture(){try{captureDesktopError='';await desktop?.core.invoke('capture_open');}catch(e){captureDesktopError=String(e);}}
+ $effect(()=>{if(desktop&&!captureMode&&!islandMode&&page==='Settings')void refreshShortcut();});
+ $effect(()=>{
+   if(!desktop||islandMode||captureMode)return;
+   const context={theme,available:ready&&!damaged,loaves:loaves.filter(l=>!archivedIds.has(l.id)).map(l=>({id:l.id,title:l.title}))};
+   void desktop.core.invoke('capture_publish',{context}).catch(e=>captureDesktopError=String(e));
+ });
+ async function drainExternalCapture(){
+   if(!desktop||drainingCapture||!ready||islandMode||captureMode)return;
+   drainingCapture=true;
+   try{
+    const req=await desktop.core.invoke<CaptureRequest|null>('capture_take');
+    if(!req)return;
+    let success=false,message='';
+    try{
+     while(pending&&!damaged)await tail;
+     if(damaged||!ready)throw new Error('Workspace is read-only or unavailable. Your draft has not been cleared.');
+     const before:Snapshot=JSON.parse(JSON.stringify(snapshot)),revision=committed.revision;
+     const result=applyExternalCapture(snapshot,req.input,localDay());
+     success=await commit(result.snapshot);
+     if(success){
+      message=result.kind==='slice'?'Slice saved locally.':result.created+' Slices captured · '+result.review+' to review.';
+      if(result.kind==='batch'){batchMessage=message;if(!pending&&committed.revision===revision+1)undoBatchState={before,revision:committed.revision};}
+     }else message='Save failed. Your draft has been kept.';
+    }catch(e){message=e instanceof Error?e.message:String(e);}
+    await desktop.core.invoke('capture_finish',{id:req.id,success,message});
+   }catch(e){captureDesktopError=String(e);}finally{drainingCapture=false;}
+ }
  function appearance(nextTheme:Workspace["theme"],nextPinned:boolean) {
    if(damaged || !ready) {themeOverride=nextTheme; pinnedOverride=nextPinned;return;}
    void save({...workspace,theme:nextTheme,pinned:nextPinned}).then(ok=>{if(!ok){themeOverride=nextTheme;pinnedOverride=nextPinned;}});
@@ -183,6 +259,14 @@
  function save(next:Workspace) { return commit({...snapshot,workspace:next}); }
  function savePositions(scope:'today'|'all', positions:Placements) { return commit({...snapshot,[scope]:positions}); }
  function saveLinks(links:VisualLink[],hiddenLinks:VisualLink[]) { return commit({...snapshot,links,hiddenLinks}); }
+ let backupBusy=$state(false);
+ async function backupData(){
+   if(!desktop||backupBusy||!ready||damaged)return;
+   backupBusy=true;exportMessage='';
+   try{await tail;exportMessage='Verified recovery copy saved: '+await desktop.core.invoke<string>('backup_workspace');}
+   catch(e){exportMessage='Recovery copy failed: '+String(e);}
+   finally{backupBusy=false;}
+ }
  async function exportData() {
    await tail;
    if (!repository || !ready) return;
@@ -359,7 +443,7 @@
    if(await commit({...snapshot,dependencies:dependencies.filter(([x,y])=>x!==a||y!==b)}))dependencyError="";
 
  }
- function changePage(p: string) { loafDeleteConfirm=false;discardId="";page = p; boardNavExpanded=false; selected = null; example = false; loafFilter=""; }
+ function changePage(p: string) { if(p==="Focus")focusNow=Date.now(); loafDeleteConfirm=false;discardId="";page = p; boardNavExpanded=false; selected = null; example = false; loafFilter=""; }
  function preview() {
    selected = null;
    if (example) { example = false; return; }
@@ -376,8 +460,8 @@
  const deferred: Record<string, string> = {'Inbox':'Batch capture and import review are next in the capture engine.','Calendar':'Local calendar and conflict-aware scheduling are not implemented yet.','Notes':'Lightweight linked notes are planned.','Shared Loaves':'Shared campaigns arrive after cloud synchronization.','Friends':'Friend requests and invites arrive with shared campaigns.'};
 </script>
 <svelte:head><title>loaf. - Life, one slice at a time.</title></svelte:head>
-<svelte:window onkeydown={e=>{if(!islandMode)key(e)}}/>
-{#if islandMode}<Island/>{:else}
+<svelte:window onkeydown={e=>{if(!islandMode&&!captureMode)key(e)}}/>
+{#if islandMode}<Island/>{:else if captureMode}<GlobalCapture/>{:else}
 <div class={["app", {dark: theme === 'dark', compact, investigation:page==='Investigation Board', 'board-nav-open':boardNavExpanded}]}>
  <aside class={['sidebar', {closed: page==='Investigation Board'?!boardNavExpanded:!pinned || compact}]}>
   <button class="wordmark" onclick={() => changePage('Today')} aria-label="Loaf home">loaf<span>.</span></button>
@@ -470,6 +554,8 @@
    {/each}</div>{/if}
   {:else if page === 'Calendar'}
    {#if ready&&hasSnapshot}<CalendarPlanner {tasks} {dependencies} saved={snapshot.calendar} blocked={damaged||pending>0} onSave={(calendar:CalendarState|undefined)=>commit({...snapshot,calendar})} onSelect={id=>selected=id}/>{:else}<section class="panel">Workspace unavailable. Retry storage before planning.</section>{/if}
+  {:else if page === 'Focus'}
+   <FocusRoom timer={focusTimer} now={focusNow} eligible={focusEligible} task={focusTask} taskChoice={focusChoice} onStart={beginFocus} onAction={focusAction} onReset={()=>storeFocus(null)} onComplete={completeFocus} onCollapse={collapseFocus} desktop={!!desktop} blocked={!ready||damaged||pending>0} error={focusError}/>
   {:else if page === 'Agency profile'}
    <section class="heading"><div><h1>Agency profile</h1><p>Your local progression and casework history.</p></div></section>
    <section class="panel profile-panel">
@@ -482,7 +568,7 @@
    {#each [...progression.events].reverse().slice(0,15) as event (event.id)}<div class="reward-row"><div><strong>{event.title}</strong><small>{event.day} · {event.delta>0?'Award':'Reversal'}</small></div><strong class={{positive:event.delta>0}}>{event.delta>0?'+':''}{event.delta} XP</strong></div>{/each}
    </section>
   {:else if page === 'Settings'}
-   <section class="heading"><div><h1>Settings</h1><p>Workspace preferences</p></div></section>{#if desktop}<section class="panel"><h2>Desktop island</h2><p>Show the floating case companion above other windows.</p><button class="primary" onclick={openIsland}>Show island</button>{#if islandError}<p role="alert">{islandError}</p>{/if}</section>{/if}<section class="panel"><label class="setting">Theme <select value={theme} onchange={(e) => appearance(e.currentTarget.value as 'light'|'dark',pinned)}><option value="light">Morning Agency</option><option value="dark">Midnight Agency</option></select></label><label class="setting">Pin sidebar <input type="checkbox" checked={pinned} onchange={(e) => appearance(theme,e.currentTarget.checked)}/></label><p class="notice">Local storage: {storageKind}. {pending ? "Saving…" : damaged ? "Editing blocked to protect data." : "Saved locally."} Cloud sync is not connected.</p><button class="ghost" onclick={exportData} disabled={!ready || damaged || pending > 0}>Export local data</button>{#if exportMessage}<p role="status" class="notice">{exportMessage}</p>{/if}</section>
+   <section class="heading"><div><h1>Settings</h1><p>Workspace preferences</p></div></section>{#if desktop}<DesktopSettings onQuit={quitDesktop}/><section class="panel"><h2>Desktop island</h2><p>Show the floating case companion above other windows.</p><button class="primary" onclick={openIsland}>Show island</button>{#if islandError}<p role="alert">{islandError}</p>{/if}</section><section class="panel"><h2>Global capture</h2><p>Capture a Slice or Brain Dump from any app while Loaf is running.</p><label class="setting">Windows shortcut <select value={shortcut?.choice??'space'} onchange={e=>void setShortcut(e.currentTarget.value as ShortcutChoice)}><option value="space">Ctrl + Alt + Space</option><option value="letter">Ctrl + Alt + L</option><option value="off">Disabled</option></select></label><p role="status">{shortcut?.message??'Checking shortcut…'}</p><button class="ghost" onclick={()=>void setShortcut(shortcut?.choice??'space')}>Retry shortcut</button> <button class="primary" onclick={openGlobalCapture}>Open quick capture</button>{#if captureDesktopError}<p role="alert">{captureDesktopError}</p>{/if}</section>{/if}<section class="panel"><label class="setting">Theme <select value={theme} onchange={(e) => appearance(e.currentTarget.value as 'light'|'dark',pinned)}><option value="light">Morning Agency</option><option value="dark">Midnight Agency</option></select></label><label class="setting">Pin sidebar <input type="checkbox" checked={pinned} onchange={(e) => appearance(theme,e.currentTarget.checked)}/></label><p class="notice">Local storage: {storageKind}. {pending ? "Saving…" : damaged ? "Editing blocked to protect data." : "Saved locally."} Cloud sync is not connected.</p><button class="ghost" onclick={exportData} disabled={!ready || damaged || pending > 0}>Export local data</button>{#if desktop}<button class="ghost" onclick={backupData} disabled={!ready||damaged||pending>0||backupBusy}>{backupBusy?"Verifying copy…":"Create recovery copy"}</button>{/if}{#if exportMessage}<p role="status" class="notice">{exportMessage}</p>{/if}</section>
   {:else}
    <section class="heading"><div><h1>{page}</h1><p>{deferred[page]}</p></div></section><section class="panel pending"><span>Planned for a later development slice</span><button class="ghost" onclick={() => changePage('Today')}>Return to Today</button></section>
   {/if}

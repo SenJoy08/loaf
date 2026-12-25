@@ -2,7 +2,7 @@
 
 **Big goals. Small slices.** Loaf is a local-first productivity workspace that turns campaigns into a cozy noir detective board. Plan work visually, investigate your tasks, and earn progression by completing real work.
 
-**Current checkpoint:** Windows desktop development preview (0.1.0, SQLite schema v12; 22 December 2026). This is an early development build, not a signed installer or a production release.
+**Current checkpoint:** Windows local desktop beta candidate (0.2.0, SQLite schema v12; 25 December 2026). This is an unsigned prerelease, not a signed installer or a production release.
 
 ## What works today
 
@@ -15,13 +15,16 @@
 - **Agency progression:** earned XP, difficulty, fixed reward sharing between Slices and Crumbs, levels, ranks, and daily streaks; completion/reopening is tracked without duplicate rewards.
 - **Notes:** searchable local field notes with lightweight Markdown, links to Loaves/Slices/Crumbs, and optional draggable Investigation Board cards. Notes are not scheduled or rewarded.
 - **Desktop island:** optional compact always-on-top Windows pill; hover to reveal the current and next approved session, progress, inspect and quick capture. Drag the pill, double-click to open the main window, right-click for controls.
-- **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export. No account, AI, cloud or social service is required.
+- **Global capture (local development):** Ctrl + Alt + Space opens a standalone Quick Capture window while Loaf is running, even when the main workspace is minimized. Choose Ctrl + Alt + L or disable the shortcut in Settings. Save a Slice or Brain Dump without switching to the board; uncertain items go to Inbox. The island + Slice button also opens this window.
+- **Focus room:** countdown, stopwatch and configurable Pomodoro. Attach a Slice or work unassigned, pause/resume, manually advance breaks, and collapse the timer to the desktop island. Timer expiry does not award XP or complete tasks automatically.
+- **Windows desktop integration:** close to the system tray, double-click to reopen, quick capture and island from the tray menu, explicit Quit Loaf, opt-in sign-in startup, and opt-in native reminders with quiet hours and snooze.
+- **Local storage:** transactional SQLite on desktop, browser-local preview storage, versioned migrations and local JSON export and verified SQLite recovery copies. No account, AI, cloud or social service is required.
 
 ## Windows tester preview
 
 The [GitHub Releases page](https://github.com/SenJoy08/loaf/releases) contains the public [V0 prerelease](https://github.com/SenJoy08/loaf/releases/tag/v0.0.1-preview.1) (schema v11; does not include the newer local notes checkpoint). Download **loaf-windows-x64.exe** and optionally compare its SHA-256 with SHA256SUMS.txt. The standalone executable requires Windows 10/11 x64 and Microsoft Edge WebView2. It is unsigned, so Windows may warn about the publisher; verify the source and checksum before running. No developer tools are needed on a machine with WebView2. The repository and V0 prerelease are public. No user workspace data is included.
 
-The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.1.0-preview.2. V0 remains unchanged. V0.1 uses tag `v0.1.0-preview.1` and includes linked notes and the external island; release assets are available after its workflow succeeds.
+The Windows preview workflow builds on an isolated GitHub runner, tests the application, attaches the executable and checksum to a prerelease, and retains a build artifact. Maintainers can run it manually from Actions with a new unique tag such as v0.2.0-preview.1. Earlier releases remain unchanged. V0.2 is the local desktop beta candidate; release assets are available only after its workflow succeeds.
 
 ## Run locally on Windows
 
@@ -45,7 +48,7 @@ npm run tauri -- build --debug --no-bundle
 .\src-tauri\target\debug\loaf.exe
 ```
 
-Close previous Loaf builds before launching. Do not use older builds after the database migrates to v12. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
+Quit previous Loaf builds from the tray or Settings before launching (closing the window may leave Loaf running). Do not use older builds after the database migrates to v12. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
 
 For a **browser-only development preview**:
 
@@ -111,7 +114,7 @@ The initial system awards one XP per estimated minute, adjusted by difficulty (1
 
 ## Verification and next milestones
 
-Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 58/58 frontend tests and 6/6 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches, XP award/reversal/restart, and calendar approve/undo, locked recovery, restart and real pointer-driven Agenda/hourly grid editing. Shared date and time pickers are available in task capture/edit, recipes and calendar planning.
+Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 77/77 frontend tests and 13/13 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches, XP award/reversal/restart, and calendar approve/undo, locked recovery, restart and real pointer-driven Agenda/hourly grid editing. Shared date and time pickers are available in task capture/edit, recipes and calendar planning.
 
 To repeat the isolated browser smoke with Microsoft Edge installed:
 
@@ -120,6 +123,14 @@ npm run build
 node tests/edge_board_smoke.mjs
 ```
 
-Calendar cards open their task on click or show actions on right-click. Drag a saved flexible card across Agenda days to retain its time, or use the Hourly grid to change the time in 15-minute increments; lock and validation rules still apply. Scroll the Hour/Minute/AM-PM wheels to pick a time; choose dates from the miniature month calendar. The owner confirmed the v11 desktop archive and V0 preview; the new v12 notes migration and ordinary-profile restart still require owner verification. V0.1’s island opens from the Island button; close it via × or close the main application. Native monitor/DPI, focus and always-on-top behavior need manual Windows verification. Automatic background recovery, session-level work tracking, recurring calendar commitments, focus timer, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
+Calendar cards open their task on click or show actions on right-click. Drag a saved flexible card across Agenda days to retain its time, or use the Hourly grid to change the time in 15-minute increments; lock and validation rules still apply. Scroll the Hour/Minute/AM-PM wheels to pick a time; choose dates from the miniature month calendar. The owner confirmed the v11 desktop archive and V0 preview; the new v12 notes migration and ordinary-profile restart still require owner verification. V0.1’s island opens from the Island button; close it via × or close the main application. Owner confirmed the desktop focus and tray workflows; a clean Windows tester installation and multi-monitor/DPI edge cases still need verification. Automatic background recovery, session-level work tracking, recurring calendar commitments, session analytics, assessment/boss mechanics, rest-day/freeze rules, achievements, signed installers and additional platforms remain future milestones. Cloud sync, AI and social features are deliberately deferred.
 
 See [ROADMAP.md](docs/ROADMAP.md) for the full chronological development and test record. The approved artwork and product decisions are retained. No public redistribution license has been specified.
+
+## Backup and recovery
+
+Settings offers two different local backups:
+- **Export local data**: readable JSON for inspection and portability. No automatic JSON import is implemented.
+- **Create recovery copy** (Windows): creates a standalone, transactionally consistent SQLite image alongside the existing workspace and verifies SQLite integrity and the saved revision. Copy this file to a separate trusted storage location. It contains private workspace data; do not upload it publicly.
+
+A recovery copy does not replace the live workspace. If recovery is required, first **Quit Loaf** from the tray, preserve the entire existing app-data directory separately (including any SQLite journal/WAL files), then place a copy of the desired verified recovery image in that directory named loaf.sqlite3. Never overwrite the only copy of any database. Move old DB sidecars out with the old database before starting Loaf. Restore only to a compatible schema and confirm tasks, board positions, notes, XP and schedule after reopening. Local timer, startup, shortcut and notification preferences are separate, not in the SQLite image. A guided restore UI is deferred.

@@ -123,6 +123,108 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the backup_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-backup-workspace",
+          "markdownDescription": "Enables the backup_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_finish command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-finish",
+          "markdownDescription": "Enables the capture_finish command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_hide command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-hide",
+          "markdownDescription": "Enables the capture_hide command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-open",
+          "markdownDescription": "Enables the capture_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_publish command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-publish",
+          "markdownDescription": "Enables the capture_publish command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-read",
+          "markdownDescription": "Enables the capture_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_set_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-set-shortcut",
+          "markdownDescription": "Enables the capture_set_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-shortcut",
+          "markdownDescription": "Enables the capture_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_submit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-submit",
+          "markdownDescription": "Enables the capture_submit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-take",
+          "markdownDescription": "Enables the capture_take command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_exit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-exit",
+          "markdownDescription": "Enables the desktop_exit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-preferences",
+          "markdownDescription": "Enables the desktop_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_publish command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-publish",
+          "markdownDescription": "Enables the desktop_publish command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_snooze command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-snooze",
+          "markdownDescription": "Enables the desktop_snooze command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_startup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-startup",
+          "markdownDescription": "Enables the desktop_startup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-status",
+          "markdownDescription": "Enables the desktop_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_test command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-test",
+          "markdownDescription": "Enables the desktop_test command without any pre-configured scope."
+        },
+        {
           "description": "Enables the export_workspace command without any pre-configured scope.",
           "type": "string",
           "const": "allow-export-workspace",
@@ -169,6 +271,108 @@
           "type": "string",
           "const": "allow-save-workspace",
           "markdownDescription": "Enables the save_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the backup_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-backup-workspace",
+          "markdownDescription": "Denies the backup_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_finish command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-finish",
+          "markdownDescription": "Denies the capture_finish command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_hide command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-hide",
+          "markdownDescription": "Denies the capture_hide command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-open",
+          "markdownDescription": "Denies the capture_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_publish command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-publish",
+          "markdownDescription": "Denies the capture_publish command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-read",
+          "markdownDescription": "Denies the capture_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_set_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-set-shortcut",
+          "markdownDescription": "Denies the capture_set_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-shortcut",
+          "markdownDescription": "Denies the capture_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_submit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-submit",
+          "markdownDescription": "Denies the capture_submit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-take",
+          "markdownDescription": "Denies the capture_take command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_exit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-exit",
+          "markdownDescription": "Denies the desktop_exit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-preferences",
+          "markdownDescription": "Denies the desktop_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_publish command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-publish",
+          "markdownDescription": "Denies the desktop_publish command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_snooze command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-snooze",
+          "markdownDescription": "Denies the desktop_snooze command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_startup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-startup",
+          "markdownDescription": "Denies the desktop_startup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-status",
+          "markdownDescription": "Denies the desktop_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_test command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-test",
+          "markdownDescription": "Denies the desktop_test command without any pre-configured scope."
         },
         {
           "description": "Denies the export_workspace command without any pre-configured scope.",
