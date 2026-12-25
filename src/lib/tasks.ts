@@ -72,6 +72,10 @@ export function loafOf(task:Task,tasks:Task[]):string|undefined {
 
 }
 
+// Cleared unassigned Slices leave the active views together with their Crumbs.
+export function isClearedBasketTask(task:Task,tasks:Task[]):boolean {
+  return !loafOf(task,tasks) && (task.parentId ? !!tasks.find(t=>t.id===task.parentId)?.completed : task.completed);
+}
 export function validateHierarchy(w:Workspace) {
 
   const loaves=w.loaves??[];

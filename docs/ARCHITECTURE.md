@@ -107,3 +107,6 @@ A native message window and Shell_NotifyIcon implement the system tray and evalu
 
 ### Beta recovery copies
 The main-window-only backup_workspace command creates a unique SQLite image using VACUUM INTO, then opens it read-only, checks SQLite integrity and compares the full loaded snapshot and revision to the confirmed original. The current workspace stays untouched. JSON export is not an import/restore UI; offline database recovery procedure is documented in README.
+
+### Local note payloads (schema v13)
+Note metadata stores attachment ID, name, MIME type and byte size. SQLite note_attachment stores the base64 file contents, keyed by ID and owner note. Revisions and attachment writes/deletes share one transaction; ordinary snapshot loads and saves do not carry file contents. A scoped main-window read command retrieves the bytes on explicit preview/save-copy. JSON export includes a separate attachmentData map; VACUUM INTO recovery images retain the table. The browser preview uses the same logical model in localStorage, under browser quota. Native file paste reads Explorer's file-drop clipboard only after explicit user action. No files are uploaded or executed by Loaf.

@@ -2,15 +2,13 @@
 
 **Big goals. Small slices.** Loaf is a local-first productivity workspace that turns campaigns into a cozy noir detective board. Plan work visually, investigate your tasks, and earn progression by completing real work.
 
-**Current checkpoint:** Windows local desktop beta candidate (0.2.0, SQLite schema v12; 25 December 2026). This is an unsigned prerelease, not a signed installer or a production release.
+**Current checkpoint:** Windows local desktop beta candidate (0.2.0, SQLite schema v13; 25 December 2026). This is an unsigned prerelease, not a signed installer or a production release.
 
 ## Download and run Loaf (Windows)
 
 **[Download Loaf for Windows — Releases](https://github.com/SenJoy08/loaf/releases)**
 
-
-**[Download V0.2 beta for Windows (.exe)](https://github.com/SenJoy08/loaf/releases/download/v0.2.0-preview.1/loaf-windows-x64.exe)** · [Release notes and checksum](https://github.com/SenJoy08/loaf/releases/tag/v0.2.0-preview.1)
-
+The newest release will be listed here when its Windows build completes. [Previous verified V0.2 beta (preview 1)](https://github.com/SenJoy08/loaf/releases/tag/v0.2.0-preview.1) is available while preview 2 builds. Preview 2 includes the walkthrough and attachments.
 
 ### Quick start (no coding or installation needed)
 
@@ -45,6 +43,7 @@ Compare the hexadecimal hashes (capitalization is irrelevant). If they differ, d
 If the executable does not start, ensure you downloaded the EXE rather than the source archive, check that WebView2 Runtime is installed, and confirm there is not already a running Loaf instance in the system tray. For a reproducible issue, [open a GitHub issue](https://github.com/SenJoy08/loaf/issues) including the release version, Windows version and a description or screenshot of the problem. Do not attach private tasks, notes or backup databases.
 
 
+
 ## What works today
 
 - **Investigation Board:** full-window cork canvas with paper case files, red threads, prerequisite arrows, light/dark agency themes, and contextual floating controls.
@@ -54,7 +53,7 @@ If the executable does not start, ensure you downloaded the EXE rather than the 
 - **Calendar:** assisted seven-day plans, saved availability and commitments, approve/undo, locked sessions, Fix My Day recovery, and an hourly grid with real pointer dragging and shared date/time pickers.
 - **Recurring Slices:** independent daily or weekly tasks that create their next occurrence only when completed.
 - **Agency progression:** earned XP, difficulty, fixed reward sharing between Slices and Crumbs, levels, ranks, and daily streaks; completion/reopening is tracked without duplicate rewards.
-- **Notes:** searchable local field notes with lightweight Markdown, links to Loaves/Slices/Crumbs, and optional draggable Investigation Board cards. Notes are not scheduled or rewarded.
+- **Notes:** searchable local field notes with lightweight Markdown, links to Loaves/Slices/Crumbs, and optional draggable Investigation Board cards. New note assignments list active cases only; existing historical links remain available and searchable. Notes are not scheduled or rewarded.
 - **Desktop island:** optional compact always-on-top Windows pill; hover to reveal the current and next approved session, progress, inspect and quick capture. Drag the pill, double-click to open the main window, right-click for controls.
 - **Global capture (local development):** Ctrl + Alt + Space opens a standalone Quick Capture window while Loaf is running, even when the main workspace is minimized. Choose Ctrl + Alt + L or disable the shortcut in Settings. Save a Slice or Brain Dump without switching to the board; uncertain items go to Inbox. The island + Slice button also opens this window.
 - **Focus room:** countdown, stopwatch and configurable Pomodoro. Attach a Slice or work unassigned, pause/resume, manually advance breaks, and collapse the timer to the desktop island. Timer expiry does not award XP or complete tasks automatically.
@@ -83,7 +82,7 @@ npm run tauri -- build --debug --no-bundle
 .\src-tauri\target\debug\loaf.exe
 ```
 
-Quit previous Loaf builds from the tray or Settings before launching (closing the window may leave Loaf running). Do not use older builds after the database migrates to v12. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
+Quit previous Loaf builds from the tray or Settings before launching (closing the window may leave Loaf running). Do not use older builds after the database migrates to v13. Launch in a normal Windows terminal so the app can write its app-data directory. Export local data in Settings before an upgrade; older binaries may not read newer schemas.
 
 For a **browser-only development preview**:
 
@@ -149,7 +148,7 @@ The initial system awards one XP per estimated minute, adjusted by difficulty (1
 
 ## Verification and next milestones
 
-Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 77/77 frontend tests and 13/13 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches, XP award/reversal/restart, and calendar approve/undo, locked recovery, restart and real pointer-driven Agenda/hourly grid editing. Shared date and time pickers are available in task capture/edit, recipes and calendar planning.
+Latest recorded checkpoint: Svelte check passed with zero errors/warnings; 80/80 frontend tests and 14/14 Rust tests passed; production frontend and standalone Tauri debug builds succeeded. Isolated Edge smoke passed, including numbered recipe branches, XP award/reversal/restart, and calendar approve/undo, locked recovery, restart and real pointer-driven Agenda/hourly grid editing. Shared date and time pickers are available in task capture/edit, recipes and calendar planning.
 
 To repeat the isolated browser smoke with Microsoft Edge installed:
 
@@ -169,3 +168,10 @@ Settings offers two different local backups:
 - **Create recovery copy** (Windows): creates a standalone, transactionally consistent SQLite image alongside the existing workspace and verifies SQLite integrity and the saved revision. Copy this file to a separate trusted storage location. It contains private workspace data; do not upload it publicly.
 
 A recovery copy does not replace the live workspace. If recovery is required, first **Quit Loaf** from the tray, preserve the entire existing app-data directory separately (including any SQLite journal/WAL files), then place a copy of the desired verified recovery image in that directory named loaf.sqlite3. Never overwrite the only copy of any database. Move old DB sidecars out with the old database before starting Loaf. Restore only to a compatible schema and confirm tasks, board positions, notes, XP and schedule after reopening. Local timer, startup, shortcut and notification preferences are separate, not in the SQLite image. A guided restore UI is deferred.
+### Local note attachments
+Right-click the note body to insert a clickable HTTP(S) hyperlink, paste a clipboard image/file, or choose files. Ctrl+V also accepts clipboard images/files and standalone web links. A note can contain up to 20 regular files, 20 MiB each; Explorer paste is limited to 40 MiB per batch. Images can be viewed on demand; PDFs and other formats can be saved as copies and opened using your preferred application. Files stay local. Browser preview is constrained by browser storage quota; use the Windows app for larger documents.
+
+SQLite schema v13 stores attachment bytes separately from note metadata. The JSON export and SQLite recovery copy include them. Removing an attachment or deleting its note removes the local attachment data after the note is saved. Export or make a recovery copy before upgrading from earlier releases.
+
+### Getting started
+Loaf opens a 12-step guided walkthrough on its first main-window launch. Follow the highlighted navigation and try the example tasks, calendar, focus timer, desktop island and notes without changing your real workspace. Skip or finish any time, and replay it from **Settings → App walkthrough**. The practice timer and attachments are simulated locally; no actual files are read or saved by the guide.

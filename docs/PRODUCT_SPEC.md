@@ -3,7 +3,7 @@ Life, one slice at a time. / Big goals. Small slices.
 Baseline: 21 December 2026. Requirements are agreed unless marked Proposed. This document supersedes older scope where platform priorities or customization differ.
 
 ## Purpose
-Reduce task administration, not add a game to administer. Student-first personal utility and portfolio project, with a small friend-group beta. No runtime AI; no user-uploaded images/PDFs; no full lecture editor; no messaging, public social feeds or live collaboration. Zero recurring spend is a target within provider limits, not a guarantee.
+Reduce task administration, not add a game to administer. Student-first personal utility and portfolio project, with a small friend-group beta. No runtime AI; no cloud-uploaded images/PDFs (local note attachments supported); no full lecture editor; no messaging, public social feeds or live collaboration. Zero recurring spend is a target within provider limits, not a guarantee.
 
 ## Release boundaries
 - Desktop v0.1: Windows-first, offline personal workflow. Today, Bread Basket, quick capture, brain dump, personal Loaves/Slices/Crumbs, recipes, XP/levels, automatic investigation board, short notes, floating island, local calendar and rescheduling.
@@ -27,7 +27,7 @@ Local commitments first. Later Google Calendar OAuth, selected calendars, recurr
 Reminders: upcoming task, start due, deadline, collision, friend overtakes, streak risk and persistent until completed; cap repetition, snooze, quiet hours. Delivery guarantees depend on platform and running state.
 
 ## Investigation and notes
-Automatically derive board from Loaves and Slices/Crumbs. Free node placement; support blank canvas, optional connections and short Markdown notes/links. Distinguish decorative relationships from dependency edges (cycle check). Completed node remains visible with APPREHENDED stamp. Deletions and edits propagate; layout data separate from task record. No duplicated work.
+Automatically derive board from Loaves and Slices/Crumbs. Free node placement; support blank canvas, optional connections and short Markdown notes, clickable HTTP(S) links, and local file attachments with on-demand raster previews and save-copy for other formats. New note assignments list active Loaves and unfinished Slices/Crumbs only; historical links remain readable and removable. Distinguish decorative relationships from dependency edges (cycle check). Completed Loaf-assigned nodes remain visible with APPREHENDED stamp unless their campaign archives. Completed unassigned Bread Basket Slices and their Crumbs clear from active views and remain recoverable in Archive. Deletions and edits propagate; layout data separate from task record. No duplicated work.
 
 ## Progression
 Numerical levels plus detective ranks; XP from estimated effort and difficulty, automatic and overridable. Assessment completion XP + configurable performance bonus. Partial XP for measurable progress or completed Crumbs within a fixed Slice reward pool; no double awards/reopen farming. Stable character assignment by difficulty and task type. Proposed difficulty tiers 1–2 Rookie Crumb, 3–5 Tony, 6–8 Sal, 9–10 Croissant; recurring Baguette; boss Doughfather. Confirm rules during implementation.

@@ -1,6 +1,21 @@
-import type {Workspace} from './tasks.ts';
+import {campaignProgress,isClearedBasketTask,loafOf,type Workspace} from './tasks.ts';
 
-export type Note={id:string;title:string;body:string;createdAt:string;updatedAt:string;targets:string[];pinned:boolean};
+export type NoteTarget={id:string;title:string;kind:'Loaf'|'Slice'|'Crumb';active:boolean};
+// Retain historical names for existing note links, but never offer them for new assignments.
+export function noteTargetCatalog(workspace:Workspace):NoteTarget[]{
+ const tasks=workspace.tasks;
+ const loaves=(workspace.loaves??[]).map(l=>({id:l.id,title:l.title,kind:'Loaf' as const,active:!campaignProgress(tasks,l.id).closed}));
+ const activeLoaves=new Set(loaves.filter(l=>l.active).map(l=>l.id));
+ return [...loaves,...tasks.map(t=>{const loaf=loafOf(t,tasks);return {id:t.id,title:t.title,kind:t.parentId?'Crumb' as const:'Slice' as const,active:!t.completed&&!isClearedBasketTask(t,tasks)&&(!loaf||activeLoaves.has(loaf))};})];
+}
+
+
+export const MAX_ATTACHMENT_BYTES=20*1024*1024;
+export type NoteAttachment={id:string;name:string;mime:string;size:number};
+export type AttachmentPayload={id:string;data:string};
+export function validAttachmentData(a:NoteAttachment,data:string){return typeof data==='string'&&data.length===Math.ceil(a.size/3)*4&&!/[^A-Za-z0-9+/=]/.test(data)&&!data.slice(0,-2).includes('=')&&data.endsWith(a.size%3===1?'==':a.size%3===2?'=':'')&&(a.size%3!==0||!data.endsWith('='));}
+export function noteUrl(raw:string){try{const u=new URL(raw.trim());return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&!/[\x00- ]/.test(raw.trim())?u.href:null}catch{return null}}
+export type Note={id:string;title:string;body:string;createdAt:string;updatedAt:string;targets:string[];pinned:boolean;attachments?:NoteAttachment[]};
 export function createNote(targets:string[]=[],pinned=false):Note {
  const now=new Date().toISOString();
  return {id:crypto.randomUUID(),title:'',body:'',createdAt:now,updatedAt:now,targets:[...targets],pinned};
@@ -8,10 +23,16 @@ export function createNote(targets:string[]=[],pinned=false):Note {
 export function validateNotes(notes:Note[],workspace:Workspace){
  if(!Array.isArray(notes))throw new Error('Invalid notes');
  const entities=new Set([...workspace.tasks,...(workspace.loaves??[])].map(x=>x.id));
- const ids=new Set(entities);
+ const ids=new Set(entities);const attachmentIds=new Set<string>();
  for(const n of notes){
   if(!n||typeof n.id!=='string'||!n.id||n.id.startsWith('@')||ids.has(n.id)||typeof n.title!=='string'||!n.title.trim()||n.title.length>120||typeof n.body!=='string'||n.body.length>12000||typeof n.createdAt!=='string'||!n.createdAt||typeof n.updatedAt!=='string'||!n.updatedAt||typeof n.pinned!=='boolean'||!Array.isArray(n.targets)||new Set(n.targets).size!==n.targets.length||n.targets.some(id=>!entities.has(id)))throw new Error('Invalid note or linked case');
   ids.add(n.id);
+  const attachments=n.attachments??[];
+  if(!Array.isArray(attachments)||attachments.length>20)throw new Error('Too many attachments');
+  for(const a of attachments){
+   if(!a||!/^[a-f0-9-]{36}$/.test(a.id)||attachmentIds.has(a.id)||typeof a.name!=='string'||!a.name.trim()||a.name.length>255||/[\\/\x00-\x1f]/.test(a.name)||typeof a.mime!=='string'||a.mime.length>150||!Number.isInteger(a.size)||a.size<0||a.size>MAX_ATTACHMENT_BYTES)throw new Error('Invalid note attachment');
+   attachmentIds.add(a.id);
+  }
  }
 }
 export function detachNoteTarget(notes:Note[],id:string):Note[]{

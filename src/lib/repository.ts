@@ -1,4 +1,4 @@
-import {validateNotes,detachNoteTarget,type Note} from './notes.ts';
+import {validateNotes,detachNoteTarget,type Note,type AttachmentPayload,validAttachmentData} from './notes.ts';
 import {validateCalendar,reconcileCalendar,type CalendarState} from './calendar.ts';
 import {validateProgression,validateRewardFields,type Progression} from './progression.ts';
 import {validateRecipes,type Recipe} from './recipes.ts';
@@ -16,7 +16,8 @@ type Invoke = <T>(command:string, args?:Record<string,unknown>) => Promise<T>;
 export interface Repository {
   kind: 'SQLite' | 'Browser storage';
   load(): Promise<Stored>;
-  save(expected:number, snapshot:Snapshot):Promise<number>;
+  save(expected:number, snapshot:Snapshot, attachments?:AttachmentPayload[]):Promise<number>;
+  readAttachment(id:string):Promise<string>;
   export():Promise<string>;
 }
 export const emptySnapshot = ():Snapshot => ({workspace:emptyWorkspace(),today:{},all:{},links:[]});
@@ -80,20 +81,29 @@ export function browserRepository(store:Store, download:(data:string)=>string): 
       store.setItem(browserKey,JSON.stringify({...initial,legacyBackup:raw}));
       return initial;
     },
-    async save(expected,snapshot) {
+    async save(expected,snapshot,attachments=[]) {
       const data=existing();
       if(data?.revision !== expected) throw new Error('Workspace changed in another window; reopen Loaf');
       const old=data.snapshot.progression,next=snapshot.progression;
       if(old&&(!next||JSON.stringify(next.pools.slice(0,old.pools.length))!==JSON.stringify(old.pools)||JSON.stringify(next.events.slice(0,old.events.length))!==JSON.stringify(old.events)))throw new Error('XP history is append-only.');
       const revision=expected+1;
-      const legacyBackup=JSON.parse(store.getItem(browserKey)!).legacyBackup;
-      store.setItem(browserKey,JSON.stringify({revision,snapshot:validateSnapshot(snapshot),legacyBackup}));
+      const raw=JSON.parse(store.getItem(browserKey)!);
+      const clean=validateSnapshot(snapshot),attachmentData:Record<string,string>={};
+      const pending=new Map(attachments.map(a=>[a.id,a.data]));
+      for(const n of clean.notes??[])for(const a of n.attachments??[]){
+        const data=pending.get(a.id)??raw.attachmentData?.[a.id];
+        if(!validAttachmentData(a,data))throw new Error('Missing or damaged attachment');
+        attachmentData[a.id]=data;pending.delete(a.id);
+      }
+      if(pending.size)throw new Error('Unreferenced attachment');
+      store.setItem(browserKey,JSON.stringify({revision,snapshot:clean,legacyBackup:raw.legacyBackup,attachmentData}));
       return revision;
     },
+    async readAttachment(id){const raw=JSON.parse(store.getItem(browserKey)!);if(typeof raw.attachmentData?.[id]!=='string')throw new Error('Attachment missing');return raw.attachmentData[id];},
     async export() {
       const data=existing(); if (!data) throw new Error('Workspace not initialized');
       const legacyBackup=JSON.parse(store.getItem(browserKey)!).legacyBackup;
-      return download(JSON.stringify({format:'loaf-export-v1',data,legacyBackup},null,2));
+      return download(JSON.stringify({format:'loaf-export-v1',data,legacyBackup,attachmentData:JSON.parse(store.getItem(browserKey)!).attachmentData??{}},null,2));
     }
   };
 }
@@ -106,7 +116,8 @@ export function nativeRepository(invoke:Invoke, store:Store):Repository {
       const {snapshot,raw}=readLegacy(store);
       return validateStored(await invoke<Stored>('initialize_workspace',{snapshot,legacy:JSON.stringify(raw)}));
     },
-    async save(expected,snapshot) { return invoke<number>('save_workspace',{expected,snapshot:validateSnapshot(snapshot)}); },
+    async save(expected,snapshot,attachments=[]) { return invoke<number>('save_workspace',{expected,snapshot:validateSnapshot(snapshot),attachmentPayloads:attachments}); },
+    async readAttachment(id){return invoke<string>('read_note_attachment',{id});},
     async export() { return invoke<string>('export_workspace'); }
   };
 }

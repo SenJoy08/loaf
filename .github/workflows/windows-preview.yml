@@ -8,7 +8,7 @@ on:
       tag:
         description: Unique prerelease tag
         required: true
-        default: v0.2.0-preview.1
+        default: v0.2.0-preview.2
 permissions:
   contents: write
 concurrency:
@@ -58,8 +58,8 @@ jobs:
       - name: Publish unsigned prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || 'v0.2.0-preview.1' }}
+          RELEASE_TAG: ${{ inputs.tag || 'v0.2.0-preview.2' }}
         run: |
           if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$') { throw 'Use vX.Y.Z-preview.N' }
-          gh release create $env:RELEASE_TAG release-files/loaf-windows-x64.exe release-files/SHA256SUMS.txt --target $env:GITHUB_SHA --title "Loaf V0.2 Local Desktop Beta (Windows x64)" --prerelease --notes "Unsigned development preview for Windows 10/11 x64 with Microsoft Edge WebView2. Download loaf-windows-x64.exe and run it. Includes Investigation Board, recipes, local scheduling, focus timers, global capture, system tray, reminders and verified SQLite recovery copies. Local SQLite only; no login, cloud or sharing. Quit Loaf from the tray before replacing the executable. Existing testers should create a recovery copy before upgrading. Database schema v12 is unchanged; do not downgrade to older schemas. SHA256SUMS.txt verifies download integrity."
+          gh release create $env:RELEASE_TAG release-files/loaf-windows-x64.exe release-files/SHA256SUMS.txt --target $env:GITHUB_SHA --title "Loaf V0.2 Beta 2 (Windows x64)" --prerelease --notes "Windows 10/11 x64 unsigned beta. Expand Assets, download loaf-windows-x64.exe (not Source code), save it and double-click to run. Microsoft Edge WebView2 Runtime is required; no developer tools or account needed. Features: interactive first-run walkthrough, local attachments and linked notes, themed board icons, cleared Bread Basket work, assisted scheduling, focus, island, tray and backups. Verify SHA256SUMS.txt and trust the source before running; do not disable Windows protections. Existing testers: create a recovery copy in Settings and Quit Loaf from the tray before replacing the executable. SQLite schema v13; do not downgrade. Full guide: https://github.com/SenJoy08/loaf#download-and-run-loaf-windows."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

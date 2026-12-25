@@ -33,3 +33,9 @@ Desktop maximized first, restore bounds, compact mode; sidebar pin and right pan
 - Follow-up owner screenshot invalidated the transparent-perimeter approach: the native compositor still showed a rectangular translucent surface/shadow around the CSS-rounded panel. Replaced transparency with an opaque WebView and real Windows rounded region at each size/DPI, plus nonclient shadow suppression. CSS stroke stays inset, no outer margin or browser title tooltip. This supersedes the earlier transparent-edge refinement.
 
 - Owner requested a more squared-off island when the Windows outline remained visible. All states now use 6 logical px curvature in both CSS and native Win32 region, 3 px theme-aware outline, and an opaque backing matching the stroke. No size/interaction changes.
+
+### Toolbar / Bread Basket refinement
+Use the warm accent ink on simple rounded-outline action glyphs; retain accessible names and descriptive tooltips. The Bread Basket root uses a bespoke illustrated wicker basket and toasted bread rather than a campaign manila folder. Cleared unassigned work is recoverable from Archive, not erased. Island time labels use larger, heavier monospaced numerals.
+
+### First-run walkthrough
+Show the guided tour on first main-window launch and offer replay in Settings. Highlight real destinations with existing theme tokens; practice examples are isolated from the user's workspace and clearly labeled. Provide skip, back/next, step navigation and keyboard support. Explain available features and explicitly label deferred shared features.

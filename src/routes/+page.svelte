@@ -1,5 +1,6 @@
 <script lang="ts">
  import { onMount } from 'svelte';
+ import Tour from '../lib/Tour.svelte';
  import Island from '../lib/Island.svelte';
  import DesktopSettings from '../lib/DesktopSettings.svelte';
  import {remindersFor} from '../lib/desktop';
@@ -18,6 +19,10 @@
  import EvidenceBoard from '../lib/EvidenceBoard.svelte';
  import CalendarPlanner from '../lib/CalendarPlanner.svelte';
  import DateTimePicker from '../lib/DateTimePicker.svelte';
+ import {isClearedBasketTask} from '../lib/tasks';
+ import AgencyIcon from '../lib/AgencyIcon.svelte';
+ import {noteTargetCatalog,type AttachmentPayload} from '../lib/notes';
+ import NoteAttachments from '../lib/NoteAttachments.svelte';
  import NoteEditor from '../lib/NoteEditor.svelte';
  import NoteContent from '../lib/NoteContent.svelte';
  import {createNote,noteGroup,type Note} from '../lib/notes';
@@ -36,6 +41,11 @@
  let ready = $state(false), damaged = $state(false), error = $state(''), page = $state('Today'), compact = $state(false), details = $state(false), capturing = $state(false), title = $state(''), due = $state(''), minutes = $state<number|undefined>(undefined), selected = $state<string|null>(null);
  let todayView: 'board'|'list' = $state('board');
  let example = $state(false);
+ let tourOpen=$state(false),tourReturn='Today';
+ const tourKey='loaf-walkthrough-v1';
+ function startTour(){tourReturn=page;tourOpen=true;}
+ function tourPage(target:string,sample:boolean){changePage(target);if(sample)preview();}
+ function closeTour(){tourOpen=false;try{localStorage.setItem(tourKey,'seen')}catch{};changePage(tourReturn==='Recipes'?'Today':tourReturn);}
  let titleInput = $state<HTMLInputElement>();
  const nav = [['Today','◷'],['Inbox','▤'],['All Slices','☷'],['Calendar','▦'],['Focus','◷'],['Investigation Board','◇'],['Notes','▧'],['Shared Loaves','♧'],['Friends','◎'],['Archive','▣'],['Settings','⚙']];
  let day = $state(localDay());
@@ -85,7 +95,8 @@
  let archivedLoaves=$derived(loaves.filter(l=>isArchivedLoaf(l,tasks)));
  let archivedIds=$derived(new Set(archivedLoaves.map(l=>l.id)));
  let displayedLoaves=$derived(page==='Archive'?archivedLoaves:loaves.filter(l=>!archivedIds.has(l.id)));
- let archiveTaskIds=$derived(new Set(tasks.filter(t=>archivedIds.has(loafOf(t,tasks)??'')).map(t=>t.id)));
+ let clearedBasketIds=$derived(new Set(tasks.filter(t=>isClearedBasketTask(t,tasks)).map(t=>t.id)));
+ let archiveTaskIds=$derived(new Set(tasks.filter(t=>clearedBasketIds.has(t.id)||archivedIds.has(loafOf(t,tasks)??'')).map(t=>t.id)));
  $effect(()=>{
    if(loafFilter&&loafFilter!==BASKET_NODE&&!displayedLoaves.some(l=>l.id===loafFilter)){loafFilter='';selected=null;loafDeleteConfirm=false;}
    if(selected&&page!=='Archive'&&['Today','All Slices','Investigation Board'].includes(page)&&(archivedIds.has(selected)||archiveTaskIds.has(selected)))selected=null;
@@ -111,11 +122,11 @@
  let filtered = $derived(tasks.filter(t=>(page==='Archive'?archiveTaskIds.has(t.id):!archiveTaskIds.has(t.id))&&(!loafFilter || (loafFilter===BASKET_NODE ? !loafOf(t,tasks) : loafOf(t,tasks)===loafFilter))));
  let visible = $derived(page === 'Today' ? filtered.filter(t => isToday(t, day)) : filtered);
  let boardVisible = $derived(example ? exampleTasks : visible);
- let scopeTasks = $derived(page==='Today'?tasks.filter(t=>isToday(t,day)):tasks);
+ let scopeTasks = $derived((page==='Today'?tasks.filter(t=>isToday(t,day)):tasks).filter(t=>page==='Archive'||!clearedBasketIds.has(t.id)));
  let notes=$derived(snapshot.notes??[]);
  let noteSearch=$state('');
  let noteDraft=$state<Note|null>(null), notePosition=$state<{point:Point;positions:Placements}|null>(null);
- let noteTargets=$derived([...loaves.map(l=>({id:l.id,title:l.title,kind:'Loaf'})),...tasks.map(t=>({id:t.id,title:t.title,kind:t.parentId?'Crumb':'Slice'}))]);
+ let noteTargets=$derived(noteTargetCatalog(workspace));
  let activeBoardLoaves=$derived(new Set(loaves.filter(l=>!archivedIds.has(l.id)).map(l=>l.id)));
  let placedNotes=$derived(page==='Investigation Board'&&!example?notes.filter(n=>n.pinned).map(n=>({note:n,group:noteGroup(n,workspace,activeBoardLoaves)})).filter(v=>v.group!==undefined):[]);
  let shownNotes=$derived(placedNotes.filter(n=>!loafFilter||loafFilter===n.group).map(n=>n.note));
@@ -124,10 +135,10 @@
  function openNote(n:Note){notePosition=null;noteDraft=n;}
  function newNote(target?:string,pinned=false){notePosition=null;noteDraft=createNote(target?[target]:[],pinned);}
  function noteAt(point:Point,positions:Placements){newNote(chosenLoaf?.id,true);notePosition={point,positions};}
- async function saveNote(n:Note){
+ async function saveNote(n:Note,attachments:AttachmentPayload[]){
   if(pending||damaged)return false;
   const next=[...notes.filter(x=>x.id!==n.id),n];
-  return commit({...snapshot,notes:next,...(notePosition&&n.pinned?{all:placeCard(notePosition.positions,n.id,notePosition.point)}:{})});
+  return commit({...snapshot,notes:next,...(notePosition&&n.pinned?{all:placeCard(notePosition.positions,n.id,notePosition.point)}:{})},attachments);
  }
  async function deleteNote(id:string){if(pending||damaged)return false;const ok=await commit(removeNote(snapshot,id));if(ok&&selected===id)selected=null;return ok;}
  function closeNote(){noteDraft=null;notePosition=null;}
@@ -167,12 +178,12 @@
    if(islandMode||captureMode)return;
    try{focusTimer=readFocus(localStorage.getItem(focusKey));}catch{focusError="Saved timer could not be read.";}
    const focusTick=setInterval(()=>{if(focusTimer&&page==="Focus")focusNow=Date.now();},500);
-   void loadStorage();
+   void loadStorage().then(()=>{try{if(hasSnapshot&&!localStorage.getItem(tourKey))startTour()}catch{}});
    const interval = setInterval(() => {day=localDay();publishIsland();publishReminders();},15000);
    let unlisten:(()=>void)|undefined;let disposed=false;
    if(desktop)void desktop.event.listen<{action:string;id?:string}>('island-action',({payload})=>{
      if(payload.action==='focus-pause'||payload.action==='focus-resume'){focusAction(payload.action==='focus-pause'?'pause':'resume',payload.id);return;}
-     if(capturing||noteDraft)return;
+     if(capturing||noteDraft||tourOpen)return;
      if(payload.action==='focus-open'){openFocus();return;}
      if(payload.action==='capture'&&ready&&!damaged){changePage('Today');capture();}
      if(payload.action==='inspect'&&tasks.some(t=>t.id===payload.id)){changePage('Investigation Board');selected=payload.id??null;}
@@ -234,7 +245,7 @@
    if(damaged || !ready) {themeOverride=nextTheme; pinnedOverride=nextPinned;return;}
    void save({...workspace,theme:nextTheme,pinned:nextPinned}).then(ok=>{if(!ok){themeOverride=nextTheme;pinnedOverride=nextPinned;}});
  }
- function commit(next: Snapshot):Promise<boolean> {
+ function commit(next: Snapshot,attachments:AttachmentPayload[]=[]):Promise<boolean> {
    if (damaged) return Promise.resolve(false);
    if (!ready) { error = 'Storage is still loading.'; return Promise.resolve(false); }
    const data:Snapshot = JSON.parse(JSON.stringify({...next,...(next.calendar?{calendar:reconcileCalendar(next.calendar,next.workspace.tasks)}:{})}));
@@ -244,7 +255,7 @@
    const job=tail.then(async () => {
      if(damaged) return false;
      try {
-       const revision=await repository.save(committed.revision,data);
+       const revision=await repository.save(committed.revision,data,attachments);
        committed={revision,snapshot:data}; error='';
        return true;
      } catch(e) {
@@ -454,6 +465,7 @@
  function changeToday(view: 'board'|'list') { todayView = view; if (view === 'list') example = false; selected = null; }
  function toggleCompact() { compact = !compact; selected = null; if (page === 'Today' && compact) example = false; }
  function key(e: KeyboardEvent) {
+   if(tourOpen)return;
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); capture(); }
    if (e.key === 'Escape') { if(noteDraft)closeNote();else if(capturing) closeCapture(); else selected = null; }
  }
@@ -462,7 +474,7 @@
 <svelte:head><title>loaf. - Life, one slice at a time.</title></svelte:head>
 <svelte:window onkeydown={e=>{if(!islandMode&&!captureMode)key(e)}}/>
 {#if islandMode}<Island/>{:else if captureMode}<GlobalCapture/>{:else}
-<div class={["app", {dark: theme === 'dark', compact, investigation:page==='Investigation Board', 'board-nav-open':boardNavExpanded}]}>
+<div inert={tourOpen} class={["app", {dark: theme === 'dark', compact, investigation:page==='Investigation Board', 'board-nav-open':boardNavExpanded}]}>
  <aside class={['sidebar', {closed: page==='Investigation Board'?!boardNavExpanded:!pinned || compact}]}>
   <button class="wordmark" onclick={() => changePage('Today')} aria-label="Loaf home">loaf<span>.</span></button>
   <button class="pin" aria-label={(page==='Investigation Board'?boardNavExpanded:pinned)?'Collapse sidebar':'Pin sidebar'} onclick={()=>{if(page==='Investigation Board')boardNavExpanded=!boardNavExpanded;else if(compact)compact=false;else appearance(theme,!pinned)}}>{(page==='Investigation Board'?boardNavExpanded:pinned)?'‹':'›'}</button>
@@ -475,16 +487,16 @@
   <div class="sidefoot"><div class="agency-portrait"><img src="/assets/characters/detective-loaf/default-128.webp" alt=""/></div><span>Big goals.<br/>Small slices.</span></div>
  </aside>
  <main>
-  {#if page!=='Investigation Board'}<header><div class="location"><span class="location-mark">⌂</span> <span>{page}</span></div><div class="tools"><button class="ghost xp-chip" aria-label="Agency profile" onclick={()=>changePage('Agency profile')}>Lv {stats.level} · {stats.totalXp} XP</button>{#if pending}<span class="saving" role="status">Saving locally…</span>{/if}{#if desktop}<button class="ghost" onclick={openIsland} title="Show desktop island">Island</button>{/if}<button class="ghost" onclick={toggleCompact}>{compact ? 'Full workspace' : 'Compact'}</button><button class="ghost theme" aria-label="Toggle theme" title={theme === 'light' ? 'Midnight Agency' : 'Morning Agency'} onclick={() => appearance(theme === 'light' ? 'dark' : 'light',pinned)}>{theme === 'light' ? '☾' : '☀'}</button><button class="ghost" onclick={()=>changePage('Inbox')}>Brain dump</button><button class="primary" onclick={capture}>+ New slice <kbd>Ctrl K</kbd></button></div></header>{/if}
+  {#if page!=='Investigation Board'}<header><div class="location"><span class="location-mark">⌂</span> <span>{page}</span></div><div class="tools"><button class="ghost agency-tool" aria-label="Agency profile" title={`Level ${stats.level} • ${stats.totalXp} XP`} onclick={()=>changePage('Agency profile')}><AgencyIcon name="xp"/></button>{#if pending}<span class="saving" role="status">Saving locally…</span>{/if}{#if desktop}<button class="ghost" onclick={openIsland} title="Show desktop island">Island</button>{/if}<button class="ghost" onclick={toggleCompact}>{compact ? 'Full workspace' : 'Compact'}</button><button class="ghost theme" aria-label="Toggle theme" title={theme === 'light' ? 'Midnight Agency' : 'Morning Agency'} onclick={() => appearance(theme === 'light' ? 'dark' : 'light',pinned)}>{theme === 'light' ? '☾' : '☀'}</button><button class="ghost" onclick={()=>changePage('Inbox')}>Brain dump</button><button class="primary" onclick={capture}>+ New slice <kbd>Ctrl K</kbd></button></div></header>{/if}
   {#if error}<div role="alert" class="alert">{error} {#if damaged}<button class="ghost" onclick={loadStorage} disabled={!ready || pending>0}>Retry storage</button><p>Theme and sidebar changes are temporary while storage is unavailable.</p>{/if}</div>{/if}
   {#if page === 'Today' || page === 'All Slices' || page === 'Investigation Board' || page==='Archive'}
    <section class="heading">
     <div><p class="date">{new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long'}).format(new Date(day+'T12:00:00'))}</p><h1>{page === 'Today' ? "Today's casework" : page === 'All Slices' ? 'All slices' : page==='Archive'?'Archive':'Investigation Board'}</h1><p>{page === 'Today' ? 'What needs your attention today.' : page === 'All Slices' ? 'Your Bread Basket — tasks without a Loaf.' : 'Connect the dots, one slice at a time.'}</p></div>
     <div class="heading-tools">
-     {#if page==='Investigation Board'}{#if desktop}<button class="ghost" onclick={openIsland}>Island</button>{/if}<button class="ghost xp-chip" aria-label="Agency profile" onclick={()=>changePage('Agency profile')}>Lv {stats.level} · {stats.totalXp} XP</button>{#if pending}<span class="saving" role="status">Saving.</span>{/if}<button class="ghost" aria-label="Toggle theme" onclick={()=>appearance(theme==='light'?'dark':'light',pinned)}>{theme==='light'?'Dark':'Light'}</button>{/if}
+     {#if page==='Investigation Board'}{#if desktop}<button class="ghost agency-tool" aria-label="Show desktop island" title="Show desktop island" onclick={openIsland}><AgencyIcon name="island"/></button>{/if}<button class="ghost agency-tool" aria-label="Agency profile" title={`Level ${stats.level} • ${stats.totalXp} XP`} onclick={()=>changePage('Agency profile')}><AgencyIcon name="xp"/></button>{#if pending}<span class="saving" role="status">Saving.</span>{/if}<button class="ghost agency-tool" aria-label="Toggle theme" title={theme==='light'?'Midnight Agency':'Morning Agency'} onclick={()=>appearance(theme==='light'?'dark':'light',pinned)}><AgencyIcon name={theme==='light'?'moon':'sun'}/></button>{/if}
      {#if page === 'Today' && !compact}<div class="view-switch" aria-label="Today view"><button class={{current: todayView === 'board'}} aria-pressed={todayView === 'board'} onclick={() => changeToday('board')}>◇ Board</button><button class={{current: todayView === 'list'}} aria-pressed={todayView === 'list'} onclick={() => changeToday('list')}>☷ List</button></div>{/if}
-     {#if !example}<select aria-label="Filter by Loaf" class="loaf-filter" value={loafFilter} onchange={(e)=>{loafFilter=e.currentTarget.value;selected=null;loafDeleteConfirm=false;}}><option value="">{page==='Archive'?'All archived Loaves':'All Loaves & slices'}</option>{#if page!=='Archive'}<option value={BASKET_NODE}>Bread Basket (unassigned)</option>{/if}{#each displayedLoaves as l (l.id)}<option value={l.id}>{l.title}</option>{/each}</select>{#if page==='Archive'}<button class="ghost" onclick={()=>changePage('Investigation Board')}>Back to board</button>{:else if page!=='Investigation Board'}<button class="ghost" onclick={newLoaf} disabled={!ready || damaged}>+ New Loaf</button><button class="ghost" onclick={()=>openRecipes()} disabled={!ready||damaged}>Recipes</button>{:else}<button class="ghost" onclick={capture} disabled={!ready||damaged}>+ Slice</button>{/if}{/if}
-     {#if !example&&page!=='Archive'}<button class="ghost" aria-label="Campaign archive" onclick={()=>changePage('Archive')}>Archive ({archivedLoaves.length})</button>{/if}
+     {#if !example}<select aria-label="Filter by Loaf" class="loaf-filter" value={loafFilter} onchange={(e)=>{loafFilter=e.currentTarget.value;selected=null;loafDeleteConfirm=false;}}><option value="">{page==='Archive'?'All archived cases':'All Loaves & slices'}</option><option value={BASKET_NODE}>{page==='Archive'?'Cleared Bread Basket':'Bread Basket (unassigned)'}</option>{#each displayedLoaves as l (l.id)}<option value={l.id}>{l.title}</option>{/each}</select>{#if page==='Archive'}<button class="ghost" onclick={()=>changePage('Investigation Board')}>Back to board</button>{:else if page!=='Investigation Board'}<button class="ghost" onclick={newLoaf} disabled={!ready || damaged}>+ New Loaf</button><button class="ghost" onclick={()=>openRecipes()} disabled={!ready||damaged}>Recipes</button>{:else}<button class="ghost agency-tool" aria-label="New Slice" title="New Slice" onclick={capture} disabled={!ready||damaged}><AgencyIcon name="slice"/></button>{/if}{/if}
+     {#if !example&&page!=='Archive'}<button class="ghost agency-tool" aria-label="Campaign archive" title={`Archive • ${archivedLoaves.length} Loaves, ${clearedBasketIds.size} cleared Bread Basket items`} onclick={()=>changePage('Archive')}><AgencyIcon name="archive"/></button>{/if}
      {#if boardMode}<button class="ghost example-button" onclick={preview}>{example ? 'Back to my slices' : 'Try example board'}</button>{/if}
     </div>
    </section>
@@ -502,7 +514,7 @@
     {#key page + String(example) + boardEpoch + loafFilter}<EvidenceBoard bind:this={board} immersive={page==='Investigation Board'} lastPoint={lastPoints[boardScope]} onRemember={(p)=>lastPoints={...lastPoints,[boardScope]:p}} onCreateLoafAt={newLoafAt} onRecipeAt={openRecipes} notes={shownNotes} onNoteAt={!example&&page==='Investigation Board'?noteAt:undefined} tasks={boardVisible} scope={page === 'Today' ? 'today' : 'all'} {example} crumbParents={example ? sampleCrumbParents : {}} {selected} onSelect={(id) => selected = id} onToggle={toggle} onCapture={capture} onCaptureAt={captureAt} initialOffsets={example ? examplePositions : snapshot[page === 'Today' ? 'today' : 'all']} initialLinks={example ? exampleLinks : snapshot.links} initialHidden={example ? exampleHidden : snapshot.hiddenLinks ?? []} rootId={example?SAMPLE_NODE:chosenLoaf?.id??BASKET_NODE} groups={example?undefined:groups} filter={example?"":loafFilter} onRootSelect={(id)=>{selected=id;loafDeleteConfirm=false;}} dependencies={example?[]:dependencies} blockedIds={example?[]:blockedIds} readOnly={!example && damaged} onPositions={updatePositions} onLinks={updateLinks}/>{/key}
    {:else}
     <section class="panel list-panel"><div class="paneltitle"><h2>{chosenLoaf?.title ?? (loafFilter===BASKET_NODE?'Bread Basket':'All slices')}{#if chosenLoaf&&campaignProgress(tasks,chosenLoaf.id).closed} · Case closed{/if}</h2>{#if page!=='Archive'}<button class="textbutton" onclick={capture}>+ Add slice</button>{/if}</div>
-     {#if page==='Archive'&&visible.length===0}<div class="empty"><h3>No archived campaigns.</h3><p>Completed Loaves appear here unless kept on the grid.</p></div>{:else if visible.length === 0}<div class="empty"><img src="/assets/characters/crusty-tony/default-256.webp" alt=""/><h3>{page === 'Today' ? 'The streets are quiet.' : 'Nothing in the basket yet.'}</h3><p>Capture a task to get started.</p><button class="primary" onclick={capture}>Create a slice</button></div>
+     {#if page==='Archive'&&visible.length===0}<div class="empty"><h3>Nothing archived yet.</h3><p>Completed Bread Basket Slices and archived Loaves appear here.</p></div>{:else if visible.length === 0}<div class="empty"><img src="/assets/characters/crusty-tony/default-256.webp" alt=""/><h3>{page === 'Today' ? 'The streets are quiet.' : 'Nothing in the basket yet.'}</h3><p>Capture a task to get started.</p><button class="primary" onclick={capture}>Create a slice</button></div>
      {:else}{#each visible as t (t.id)}<div class={["task",{completed:t.completed}]}><button class="check" aria-label={t.completed ? 'Reopen '+t.title : 'Complete '+t.title} disabled={damaged || blockedIds.includes(t.id)} title={blockedIds.includes(t.id)?"Complete prerequisites first":undefined} onclick={() => toggle(t)}>{t.completed ? '✓' : ''}</button><img src={'/assets/characters/crusty-tony/' + (t.completed ? 'shocked' : 'default') + '-128.webp'} alt=""/><button class="taskname" onclick={() => selected=t.id}><strong>{t.parentId ? "↳ " : ""}{t.title}</strong><small>{t.parentId ? "Crumb · " : ""}{loaves.find(l=>l.id===loafOf(t,tasks))?.title ? loaves.find(l=>l.id===loafOf(t,tasks))?.title+" · " : ""}{t.repeat ? (t.repeat==='daily'?'Daily · ':'Weekly · ') : ''}{t.due ? 'Due '+deadlineLabel(t) : 'No deadline · Unscheduled'}{t.minutes ? ' · '+t.minutes+' min' : ''}</small></button><span class="status">{t.completed ? 'Apprehended' : blockedIds.includes(t.id)?'Blocked':''}</span></div>{/each}{/if}
     </section>
    {/if}
@@ -568,12 +580,12 @@
    {#each [...progression.events].reverse().slice(0,15) as event (event.id)}<div class="reward-row"><div><strong>{event.title}</strong><small>{event.day} · {event.delta>0?'Award':'Reversal'}</small></div><strong class={{positive:event.delta>0}}>{event.delta>0?'+':''}{event.delta} XP</strong></div>{/each}
    </section>
   {:else if page === 'Settings'}
-   <section class="heading"><div><h1>Settings</h1><p>Workspace preferences</p></div></section>{#if desktop}<DesktopSettings onQuit={quitDesktop}/><section class="panel"><h2>Desktop island</h2><p>Show the floating case companion above other windows.</p><button class="primary" onclick={openIsland}>Show island</button>{#if islandError}<p role="alert">{islandError}</p>{/if}</section><section class="panel"><h2>Global capture</h2><p>Capture a Slice or Brain Dump from any app while Loaf is running.</p><label class="setting">Windows shortcut <select value={shortcut?.choice??'space'} onchange={e=>void setShortcut(e.currentTarget.value as ShortcutChoice)}><option value="space">Ctrl + Alt + Space</option><option value="letter">Ctrl + Alt + L</option><option value="off">Disabled</option></select></label><p role="status">{shortcut?.message??'Checking shortcut…'}</p><button class="ghost" onclick={()=>void setShortcut(shortcut?.choice??'space')}>Retry shortcut</button> <button class="primary" onclick={openGlobalCapture}>Open quick capture</button>{#if captureDesktopError}<p role="alert">{captureDesktopError}</p>{/if}</section>{/if}<section class="panel"><label class="setting">Theme <select value={theme} onchange={(e) => appearance(e.currentTarget.value as 'light'|'dark',pinned)}><option value="light">Morning Agency</option><option value="dark">Midnight Agency</option></select></label><label class="setting">Pin sidebar <input type="checkbox" checked={pinned} onchange={(e) => appearance(theme,e.currentTarget.checked)}/></label><p class="notice">Local storage: {storageKind}. {pending ? "Saving…" : damaged ? "Editing blocked to protect data." : "Saved locally."} Cloud sync is not connected.</p><button class="ghost" onclick={exportData} disabled={!ready || damaged || pending > 0}>Export local data</button>{#if desktop}<button class="ghost" onclick={backupData} disabled={!ready||damaged||pending>0||backupBusy}>{backupBusy?"Verifying copy…":"Create recovery copy"}</button>{/if}{#if exportMessage}<p role="status" class="notice">{exportMessage}</p>{/if}</section>
+   <section class="heading"><div><h1>Settings</h1><p>Workspace preferences</p></div><button class="ghost" onclick={startTour}>App walkthrough</button></section>{#if desktop}<DesktopSettings onQuit={quitDesktop}/><section class="panel"><h2>Desktop island</h2><p>Show the floating case companion above other windows.</p><button class="primary" onclick={openIsland}>Show island</button>{#if islandError}<p role="alert">{islandError}</p>{/if}</section><section class="panel"><h2>Global capture</h2><p>Capture a Slice or Brain Dump from any app while Loaf is running.</p><label class="setting">Windows shortcut <select value={shortcut?.choice??'space'} onchange={e=>void setShortcut(e.currentTarget.value as ShortcutChoice)}><option value="space">Ctrl + Alt + Space</option><option value="letter">Ctrl + Alt + L</option><option value="off">Disabled</option></select></label><p role="status">{shortcut?.message??'Checking shortcut…'}</p><button class="ghost" onclick={()=>void setShortcut(shortcut?.choice??'space')}>Retry shortcut</button> <button class="primary" onclick={openGlobalCapture}>Open quick capture</button>{#if captureDesktopError}<p role="alert">{captureDesktopError}</p>{/if}</section>{/if}<section class="panel"><label class="setting">Theme <select value={theme} onchange={(e) => appearance(e.currentTarget.value as 'light'|'dark',pinned)}><option value="light">Morning Agency</option><option value="dark">Midnight Agency</option></select></label><label class="setting">Pin sidebar <input type="checkbox" checked={pinned} onchange={(e) => appearance(theme,e.currentTarget.checked)}/></label><p class="notice">Local storage: {storageKind}. {pending ? "Saving…" : damaged ? "Editing blocked to protect data." : "Saved locally."} Cloud sync is not connected.</p><button class="ghost" onclick={exportData} disabled={!ready || damaged || pending > 0}>Export local data</button>{#if desktop}<button class="ghost" onclick={backupData} disabled={!ready||damaged||pending>0||backupBusy}>{backupBusy?"Verifying copy…":"Create recovery copy"}</button>{/if}{#if exportMessage}<p role="status" class="notice">{exportMessage}</p>{/if}</section>
   {:else}
    <section class="heading"><div><h1>{page}</h1><p>{deferred[page]}</p></div></section><section class="panel pending"><span>Planned for a later development slice</span><button class="ghost" onclick={() => changePage('Today')}>Return to Today</button></section>
   {/if}
  </main>
- {#if selectedNote}<aside class="detail"><button class="ghost close-detail" onclick={()=>selected=null} aria-label="Close details">x</button><div class="dossier-tab">FIELD NOTE</div><h2>{selectedNote.title}</h2><NoteContent body={selectedNote.body||'Empty note'}/><button class="ghost" onclick={()=>selectedNote&&openNote(selectedNote)}>Edit note</button><button class="ghost" disabled={damaged} onclick={()=>selectedNote&&board?.beginLink(selectedNote.id)}>Link / unlink</button>{#each selectedNote.targets as id}<button class="ghost" onclick={()=>viewNoteTarget(id)}>{noteTargets.find(t=>t.id===id)?.title??'Unknown case'}</button>{/each}</aside>{:else if active}<aside class="detail"><button class="ghost close-detail" onclick={() => selected=null} aria-label="Close details">×</button><div class="dossier-tab">CASE FILE{example ? ' · EXAMPLE' : ''}</div><div class="dossier-heading"><div class="detail-photo"><img src={(active.parentId || (example && Object.hasOwn(sampleCrumbParents,active.id))) ? '/assets/characters/rookie-crumb/default-256.webp' : '/assets/characters/crusty-tony/' + (active.completed ? 'shocked' : 'default') + '-256.webp'} alt=""/>{#if active.completed}<span class="detail-stamp">APPREHENDED</span>{/if}</div><h2>{active.title}</h2></div><dl>{#if !example}<dt>Loaf</dt><dd>{loaves.find(l=>l.id===loafOf(active,tasks))?.title??"Bread Basket"}</dd>{#if active.parentId}<dt>Parent slice</dt><dd>{tasks.find(t=>t.id===active?.parentId)?.title}</dd>{/if}{/if}<dt>Status</dt><dd>{active.completed ? 'Apprehended' : !example&&blockedIds.includes(active.id)?'Blocked by prerequisites':'Open'}</dd><dt>Deadline</dt><dd>{deadlineLabel(active)}</dd>{#if active.repeat}<dt>Repeats</dt><dd>{active.repeat==='daily'?'Daily':'Weekly'} · next occurrence created on completion</dd>{/if}<dt>Estimated effort</dt><dd>{active.minutes ? active.minutes+' minutes' : 'No duration set'}</dd>{#if !example}<dt>XP reward</dt><dd>{projectedReward(progression,tasks,active)} XP</dd>{#if !active.parentId}<dt>Difficulty</dt><dd>{active.difficulty??5}/10</dd>{/if}{/if}</dl><button class="primary" disabled={!example && (damaged || blockedIds.includes(active.id))} onclick={() => active && toggle(active)}>{active.completed ? 'Reopen slice' : 'Complete slice'}</button>
+ {#if selectedNote}<aside class="detail"><button class="ghost close-detail" onclick={()=>selected=null} aria-label="Close details">x</button><div class="dossier-tab">FIELD NOTE</div><h2>{selectedNote.title}</h2><NoteContent body={selectedNote.body||'Empty note'}/><NoteAttachments attachments={selectedNote.attachments??[]} read={id=>repository.readAttachment(id)}/><button class="ghost" onclick={()=>selectedNote&&openNote(selectedNote)}>Edit note</button><button class="ghost" disabled={damaged} onclick={()=>selectedNote&&board?.beginLink(selectedNote.id)}>Link / unlink</button>{#each selectedNote.targets as id}<button class="ghost" onclick={()=>viewNoteTarget(id)}>{noteTargets.find(t=>t.id===id)?.title??'Unknown case'}</button>{/each}</aside>{:else if active}<aside class="detail"><button class="ghost close-detail" onclick={() => selected=null} aria-label="Close details">×</button><div class="dossier-tab">CASE FILE{example ? ' · EXAMPLE' : ''}</div><div class="dossier-heading"><div class="detail-photo"><img src={(active.parentId || (example && Object.hasOwn(sampleCrumbParents,active.id))) ? '/assets/characters/rookie-crumb/default-256.webp' : '/assets/characters/crusty-tony/' + (active.completed ? 'shocked' : 'default') + '-256.webp'} alt=""/>{#if active.completed}<span class="detail-stamp">APPREHENDED</span>{/if}</div><h2>{active.title}</h2></div><dl>{#if !example}<dt>Loaf</dt><dd>{loaves.find(l=>l.id===loafOf(active,tasks))?.title??"Bread Basket"}</dd>{#if active.parentId}<dt>Parent slice</dt><dd>{tasks.find(t=>t.id===active?.parentId)?.title}</dd>{/if}{/if}<dt>Status</dt><dd>{active.completed ? 'Apprehended' : !example&&blockedIds.includes(active.id)?'Blocked by prerequisites':'Open'}</dd><dt>Deadline</dt><dd>{deadlineLabel(active)}</dd>{#if active.repeat}<dt>Repeats</dt><dd>{active.repeat==='daily'?'Daily':'Weekly'} · next occurrence created on completion</dd>{/if}<dt>Estimated effort</dt><dd>{active.minutes ? active.minutes+' minutes' : 'No duration set'}</dd>{#if !example}<dt>XP reward</dt><dd>{projectedReward(progression,tasks,active)} XP</dd>{#if !active.parentId}<dt>Difficulty</dt><dd>{active.difficulty??5}/10</dd>{/if}{/if}</dl><button class="primary" disabled={!example && (damaged || blockedIds.includes(active.id))} onclick={() => active && toggle(active)}>{active.completed ? 'Reopen slice' : 'Complete slice'}</button>
  {#if boardMode}<button class="ghost" disabled={!example&&damaged} onclick={()=>active&&board?.beginLink(active.id)}>Link / unlink</button>{/if}
  {#if !example}
  <details class="dependency-disclosure" open={page!=='Investigation Board'}><summary>Prerequisites ({dependencies.filter(([,b])=>b===active?.id).length})</summary><section class="dependency-panel">
@@ -592,9 +604,10 @@
  {#if deleteConfirm}<div class="delete-confirm"><p>Delete this slice and its board connections? This cannot be undone.</p><button class="danger" onclick={() => active && deleteSlice(active)} disabled={!example && (damaged || pending>0)}>Confirm deletion</button><button class="ghost" onclick={() => deleteConfirm=false}>Cancel</button></div>{:else}<button class="textbutton danger-text" disabled={!example && (damaged || pending>0)} onclick={() => {if(!example&&tasks.some(t=>t.parentId===active?.id)) error="Delete the Crumbs before deleting their Slice.";else deleteConfirm=true}}>Delete slice</button>{/if}</aside>{:else if boardMode&&(selectedRoot||actionLoaf)}<aside class="detail"><button class="ghost close-detail" onclick={()=>{selected=null;if(actionLoaf?.id===loafFilter)loafFilter='';}} aria-label="Close details">x</button><div class="dossier-tab">CAMPAIGN</div><h2>{selectedRoot?.title??actionLoaf?.title}</h2>
  {#if selectedRoot}<button class="ghost" disabled={!example&&damaged} onclick={()=>selectedRoot&&board?.beginLink(selectedRoot.id)}>Link / unlink</button>{#if !example&&loafFilter!==selectedRoot.id}<button class="ghost" onclick={()=>{loafFilter=selectedRoot?.id??'';selected=null;}}>Focus Loaf</button>{/if}{/if}
  {#if actionLoaf}<section class="linked-notes"><h3>Linked notes</h3>{#each notes.filter(n=>n.targets.includes(actionLoaf!.id)) as n}<button class="ghost" onclick={()=>openNote(n)}>{n.title}</button>{/each}<button class="ghost" disabled={damaged||pending>0} onclick={()=>actionLoaf&&newNote(actionLoaf.id)}>+ Add note</button></section><button class="ghost" disabled={damaged||pending>0} onclick={()=>actionLoaf&&editLoaf(actionLoaf)}>Rename Loaf</button><button class="ghost" disabled={damaged||pending>0} onclick={()=>actionLoaf&&setKeepOnBoard(actionLoaf,!actionLoaf.keepOnBoard)}>{actionLoaf.keepOnBoard?(campaignProgress(tasks,actionLoaf.id).closed?'Archive Loaf':'Auto-archive on completion'):'Keep on grid'}</button>{#if loafDeleteConfirm}<p>Remove this folder? Slices and Crumbs stay in the Bread Basket.</p><button class="danger" disabled={damaged||pending>0} onclick={()=>actionLoaf&&deleteLoaf(actionLoaf)}>Remove folder</button><button class="ghost" onclick={()=>loafDeleteConfirm=false}>Cancel</button>{:else}<button class="ghost" disabled={damaged||pending>0} onclick={()=>loafDeleteConfirm=true}>Delete Loaf</button>{/if}{/if}</aside>{/if}
- {#if noteDraft}<NoteEditor initial={noteDraft} existing={notes.some(n=>n.id===noteDraft?.id)} targets={noteTargets} blocked={damaged||pending>0} onSave={saveNote} onDelete={deleteNote} onClose={closeNote}/>{/if}
+ {#if noteDraft}<NoteEditor initial={noteDraft} existing={notes.some(n=>n.id===noteDraft?.id)} targets={noteTargets} blocked={damaged||pending>0} onSave={saveNote} readAttachment={id=>repository.readAttachment(id)} onDelete={deleteNote} onClose={closeNote}/>{/if}
  {#if capturing}<div class="overlay" role="presentation" onclick={(e) => {if (e.target === e.currentTarget) closeCapture()}}><div class="capture" role="dialog" aria-modal="true" aria-label={makingLoaf ? (editingLoaf?"Rename Loaf":"New Loaf") : reviewEntry?"Review capture":editing ? "Edit slice" : crumbParent ? "New Crumb" : "New slice"}><div class="paneltitle"><h2>{makingLoaf ? (editingLoaf?"Rename Loaf":"New Loaf") : reviewEntry?"Review capture":editing ? "Edit slice" : crumbParent ? "New Crumb" : "New slice"}</h2><button class="ghost" aria-label="Close capture" onclick={closeCapture}>×</button></div>{#if reviewEntry}<p class="notice">Original: {reviewEntry.raw}</p><p class="notice">{reviewEntry.reason}</p>{/if}{#if capturePosition}<p class="notice">Pinned at your chosen board position{capturePosition.sample ? " (example only)" : ""}.</p>{/if}<form onsubmit={(e) => {e.preventDefault();add()}}><label for="task-title">{makingLoaf?"Name your campaign":crumbParent?"What smaller step needs doing?":"What needs doing?"}</label><input id="task-title" bind:this={titleInput} bind:value={title} maxlength="200" placeholder="Finish physics tutorial" required/>{#if !makingLoaf && !example && !crumbParent && !editing?.parentId}<label>Loaf<select bind:value={assignment}><option value="">Bread Basket (unassigned)</option>{#each loaves as l (l.id)}<option value={l.id}>{l.title}</option>{/each}</select></label>{/if}{#if !makingLoaf}<button class="textbutton" type="button" onclick={() => details=!details}>{details ? 'Hide' : 'Add'} optional details</button>{#if details}<div class="fields"><DateTimePicker kind="date" label="Deadline" bind:value={due}/><DateTimePicker kind="time" label="Deadline time" bind:value={dueTime}/><label>Minutes<input type="number" min="1" max="1440" bind:value={minutes}/></label></div>{#if !example&&!crumbParent&&!editing?.parentId}<div class="fields"><label>Difficulty (1-10)<input type="number" min="1" max="10" placeholder="5" bind:value={difficulty}/></label><label>XP override (optional)<input type="number" min="0" max="2160" placeholder="Automatic" bind:value={xpOverride}/></label></div>{#if editing&&progression.pools.some(p=>p.rootId===editing?.id)}<p class="notice">The XP pool was locked when work first earned XP; changes to difficulty or effort will not change this pool.</p>{/if}{/if}{#if !example && !crumbParent && !editing?.parentId && !editing?.completed && (!editing||!tasks.some(t=>t.parentId===editing?.id))}<label>Repeat<select bind:value={repeat}><option value="">Never</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>{#if repeat}<p class="notice">If no deadline is set, starts today. Missed work carries forward until completed; then the next scheduled occurrence is created.</p>{/if}{/if}{/if}{/if}{#if damaged && !example}<p class="danger-text">Storage is read-only. Retry storage before saving.</p>{/if}{#if captureError}<p role="alert" class="danger-text">{captureError}</p>{/if}<button class="primary submit" type="submit" disabled={pending > 0 || (damaged && !example)}>{makingLoaf ? (editingLoaf?"Save Loaf":"Create Loaf") : reviewEntry?"Create slice from capture":editing ? "Save changes" : crumbParent ? "Create Crumb" : "Create slice"}</button></form></div></div>{/if}
 </div>
+{#if tourOpen}<Tour dark={theme==='dark'} onPage={tourPage} onClose={closeTour}/>{/if}
 {/if}
 <style>
  .notes-search{display:flex;gap:12px;align-items:center;margin-bottom:14px}.notes-search input{flex:1;max-width:480px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}.notes-search span{font-size:12px;color:var(--muted)}
@@ -633,6 +646,7 @@
  .heading h1{font:700 clamp(31px,3.6vw,45px)/1.08 Georgia,serif;letter-spacing:-1.3px;margin:5px 0 8px}
  .heading p{margin:0;color:var(--muted);font-size:13px}
  .date{font-weight:650}
+ .agency-tool{display:inline-grid;place-items:center;width:42px;height:38px;padding:5px;color:var(--accent)}
  .heading-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
  .view-switch{display:flex;gap:2px;border:1px solid var(--line);background:var(--soft);border-radius:9px;padding:3px}
  .view-switch button{border:0;border-radius:6px;padding:7px 12px;background:transparent;font-weight:650;font-size:12px;color:var(--muted)}
@@ -674,7 +688,8 @@
  .investigation .heading{position:absolute;z-index:4;top:12px;left:83px;right:12px;padding:0;pointer-events:none}
  .investigation.board-nav-open .heading{left:232px}
  .investigation .heading>div:first-child{display:none}
- .investigation .heading-tools{pointer-events:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 4px 15px #21191140}
+ .investigation .agency-tool{display:inline-grid;place-items:center;width:42px;height:38px;padding:5px;color:var(--accent)}
+ .heading-tools{pointer-events:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 4px 15px #21191140}
  .investigation .detail{position:fixed;right:16px;top:12px;width:280px;max-height:calc(100vh - 95px);height:auto;border:1px solid var(--line);border-radius:12px;padding:14px;gap:9px;z-index:22;box-shadow:0 6px 22px #21191155}
  .dossier-heading{display:flex;flex-direction:column;gap:12px}
  .investigation .detail{scrollbar-width:thin;scrollbar-color:var(--muted) var(--surface)}
@@ -687,7 +702,6 @@
  .investigation .overlay{z-index:30}.investigation .alert{position:absolute;bottom:62px;left:85px;z-index:5;max-width:60vw}
  .recipe-row{grid-template-columns:minmax(140px,2fr) 82px 110px minmax(120px,1fr) 105px auto}
  @media(max-width:950px){.recipe-row{grid-template-columns:1fr 1fr}.recipe-row label:first-child{grid-column:1/-1}.investigation .detail{top:80px;max-height:calc(100vh - 160px)}}
- .xp-chip{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
  .profile-panel{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
  .profile-portrait{width:120px;height:132px;background:#f7e9cb;border:1px solid #bc945e;padding:5px;transform:rotate(-2deg)}.profile-portrait img{width:100%;height:100%;object-fit:contain}
  .profile-rank,.profile-streak{flex:1;min-width:180px}.profile-rank p,.profile-streak p{margin:6px 0}.xp-total{font:bold 28px Georgia,serif;margin:10px 0}.profile-panel progress{width:100%;accent-color:var(--success);height:12px}

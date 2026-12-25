@@ -259,6 +259,16 @@ impl CalendarState {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct NoteAttachment {
+    id: String,
+    name: String,
+    mime: String,
+    size: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentPayload { id: String, data: String }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Note {
     id: String,
     title: String,
@@ -267,6 +277,8 @@ pub struct Note {
     updated_at: String,
     targets: Vec<String>,
     pinned: bool,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    attachments: Vec<NoteAttachment>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -334,6 +346,7 @@ impl Snapshot {
             }
         }
         let mut note_ids = BTreeSet::new();
+        let mut attachment_ids = BTreeSet::new();
         for n in &self.notes {
             if n.id.is_empty() || n.id.starts_with('@') || ids.contains(&n.id) || loaf_ids.contains(&n.id)
                 || !note_ids.insert(&n.id) || n.title.trim().is_empty() || n.title.encode_utf16().count()>120
@@ -341,6 +354,12 @@ impl Snapshot {
                 || n.targets.iter().collect::<BTreeSet<_>>().len()!=n.targets.len()
                 || n.targets.iter().any(|id|!ids.contains(id)&&!loaf_ids.contains(id)) {
                 return Err("Invalid note or linked case".into());
+            }
+            if n.attachments.len()>20 { return Err("Too many note attachments".into()); }
+            for a in &n.attachments {
+                if a.id.len()!=36 || !a.id.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-') || !attachment_ids.insert(&a.id)
+                  || a.name.trim().is_empty() || a.name.encode_utf16().count()>255 || a.name.chars().any(|c| c.is_control()||c=='/'||c=='\\')
+                  || a.mime.len()>150 || a.size>20*1024*1024 { return Err("Invalid note attachment".into()); }
             }
         }
         for t in &w.tasks {
@@ -520,7 +539,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         1 => {
             tx.execute_batch("ALTER TABLE placement ADD COLUMN absolute INTEGER NOT NULL DEFAULT 0 CHECK(absolute IN (0,1)); PRAGMA user_version=2;").map_err(err)?;
         }
-        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 => {}
+        2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 => {}
         _ => return Err("Unsupported database schema; existing data has not been changed".into()),
     }
     if version < 3 {
@@ -551,6 +570,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     if version < 10 { tx.execute_batch("CREATE TABLE calendar (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); PRAGMA user_version=10;").map_err(err)?; }
     if version < 11 { tx.execute_batch("ALTER TABLE loaf ADD COLUMN keep_on_board INTEGER CHECK(keep_on_board IN (0,1)); PRAGMA user_version=11;").map_err(err)?; }
     if version < 12 { tx.execute_batch("CREATE TABLE note (id TEXT PRIMARY KEY NOT NULL, ordering INTEGER NOT NULL UNIQUE, data TEXT NOT NULL); PRAGMA user_version=12;").map_err(err)?; }
+    if version < 13 { tx.execute_batch("CREATE TABLE note_attachment (id TEXT PRIMARY KEY NOT NULL, note_id TEXT NOT NULL, data TEXT NOT NULL); PRAGMA user_version=13;").map_err(err)?; }
     tx.commit().map_err(err)?;
     Ok(conn)
 }
@@ -564,7 +584,7 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(err)?;
-    if !(1..=12).contains(&version) {
+    if !(1..=13).contains(&version) {
         return Err("Unsupported database schema".into());
     }
 
@@ -744,6 +764,10 @@ fn read(conn: &Connection) -> Result<Option<Stored>> {
         notes,
     };
     snapshot.validate()?;
+    if version>=13 {
+        let expected:BTreeMap<_,_>=snapshot.notes.iter().flat_map(|n|n.attachments.iter().map(move |a|(a.id.clone(),(n.id.clone(),a.size.div_ceil(3)*4)))).collect();
+        if attachment_index(conn)?!=expected {return Err("Attachment metadata and contents do not match".into());}
+    }
     Ok(Some(Stored { revision, snapshot }))
 }
 pub fn load(conn: &mut Connection) -> Result<Option<Stored>> {
@@ -759,6 +783,38 @@ fn read_progression(conn: &Connection) -> Result<Option<Progression>> {
         .map_err(err)?;
     raw.map(|value| serde_json::from_str(&value).map_err(err))
         .transpose()
+}
+fn attachment_index(conn:&Connection)->Result<BTreeMap<String,(String,usize)>> {
+    let mut stmt=conn.prepare("SELECT id,note_id,length(data) FROM note_attachment").map_err(err)?;
+    let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,(r.get::<_,String>(1)?,r.get::<_,u32>(2)? as usize)))).map_err(err)?;
+    rows.collect::<std::result::Result<BTreeMap<_,_>,_>>().map_err(err)
+}
+fn valid_attachment_data(a:&NoteAttachment,data:&str)->bool {
+    let pad=(3-a.size%3)%3;
+    data.len()==a.size.div_ceil(3)*4 && data.len()>=pad &&
+    data.as_bytes()[..data.len()-pad].iter().all(|b|b.is_ascii_alphanumeric()||*b==b'+'||*b==b'/') &&
+    data.as_bytes()[data.len()-pad..].iter().all(|b|*b==b'=')
+}
+fn sync_attachments(tx:&Transaction,s:&Snapshot,payloads:&[AttachmentPayload])->Result<()> {
+    s.validate()?;
+    let mut old=attachment_index(tx)?;
+    let mut pending=BTreeMap::new();
+    for a in payloads {if pending.insert(a.id.as_str(),a.data.as_str()).is_some(){return Err("Duplicate attachment payload".into());}}
+    for n in &s.notes { for a in &n.attachments {
+        if let Some((owner,length))=old.remove(&a.id) {
+            if owner!=n.id || length!=a.size.div_ceil(3)*4 || pending.contains_key(a.id.as_str()) {return Err("Existing attachment cannot be replaced".into());}
+        } else {
+            let data=pending.remove(a.id.as_str()).ok_or("Missing attachment contents")?;
+            if !valid_attachment_data(a,data) {return Err("Invalid attachment contents".into());}
+            tx.execute("INSERT INTO note_attachment VALUES (?1,?2,?3)",rusqlite::params![a.id,n.id,data]).map_err(err)?;
+        }
+    }}
+    if !pending.is_empty(){return Err("Unreferenced attachment".into());}
+    for id in old.keys(){tx.execute("DELETE FROM note_attachment WHERE id=?1",[id]).map_err(err)?;}
+    Ok(())
+}
+pub fn read_attachment(conn:&Connection,id:&str)->Result<String>{
+    conn.query_row("SELECT data FROM note_attachment WHERE id=?1",[id],|r|r.get(0)).map_err(err)
 }
 fn replace(tx: &Transaction, revision: i64, s: &Snapshot) -> Result<()> {
     s.validate()?;
@@ -857,6 +913,7 @@ pub fn initialize(conn: &mut Connection, snapshot: Snapshot, legacy: String) -> 
         return Ok(existing);
     }
     serde_json::from_str::<serde_json::Value>(&legacy).map_err(err)?;
+    sync_attachments(&tx,&snapshot,&[])?;
     replace(&tx, 1, &snapshot)?;
     tx.execute("INSERT INTO legacy_backup VALUES(1,?1)", [legacy])
         .map_err(err)?;
@@ -866,7 +923,11 @@ pub fn initialize(conn: &mut Connection, snapshot: Snapshot, legacy: String) -> 
         snapshot,
     })
 }
+#[cfg(test)]
 pub fn save(conn: &mut Connection, expected: i64, snapshot: &Snapshot) -> Result<i64> {
+    save_with_attachments(conn,expected,snapshot,&[])
+}
+pub fn save_with_attachments(conn: &mut Connection, expected: i64, snapshot: &Snapshot,payloads:&[AttachmentPayload]) -> Result<i64> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -879,6 +940,7 @@ pub fn save(conn: &mut Connection, expected: i64, snapshot: &Snapshot) -> Result
         return Err("Workspace changed in another window. Reopen Loaf before saving.".into());
     }
     let revision = actual.checked_add(1).ok_or("Revision overflow")?;
+    sync_attachments(&tx,snapshot,payloads)?;
     replace(&tx, revision, snapshot)?;
     tx.commit().map_err(err)?;
     Ok(revision)
@@ -907,13 +969,31 @@ pub fn export(conn: &mut Connection) -> Result<serde_json::Value> {
             r.get(0)
         })
         .map_err(err)?;
+    let mut attachments=BTreeMap::new();
+    for id in attachment_index(&tx)?.keys(){attachments.insert(id.clone(),read_attachment(&tx,id)?);}
     Ok(
-        serde_json::json!({"format":"loaf-export-v1","data":data,"legacyBackup":serde_json::from_str::<serde_json::Value>(&backup).map_err(err)?}),
+        serde_json::json!({"attachmentData":attachments,"format":"loaf-export-v1","data":data,"legacyBackup":serde_json::from_str::<serde_json::Value>(&backup).map_err(err)?}),
     )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachments_roundtrip_and_delete_atomically() {
+        let mut conn=open(Path::new(":memory:")).unwrap();
+        let mut s=fixture();
+        initialize(&mut conn,s.clone(),"{}".into()).unwrap();
+        let id="00000000-0000-0000-0000-000000000001".to_string();
+        s.notes.push(Note{id:"note".into(),title:"Evidence".into(),body:"".into(),created_at:"now".into(),updated_at:"now".into(),targets:vec![],pinned:false,
+            attachments:vec![NoteAttachment{id:id.clone(),name:"evidence.pdf".into(),mime:"application/pdf".into(),size:3}]});
+        assert!(save(&mut conn,1,&s).is_err());
+        assert_eq!(save_with_attachments(&mut conn,1,&s,&[AttachmentPayload{id:id.clone(),data:"YWJj".into()}]).unwrap(),2);
+        assert_eq!(save(&mut conn,2,&s).unwrap(),3);
+        assert_eq!(read_attachment(&conn,&id).unwrap(),"YWJj");
+        assert_eq!(export(&mut conn).unwrap()["attachmentData"][&id],"YWJj");
+        s.notes.clear();save(&mut conn,3,&s).unwrap();
+        assert!(read_attachment(&conn,&id).is_err());
+    }
     #[test]
     fn recovery_image_preserves_committed_workspace_and_rejects_overwrite() {
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1004,7 +1084,7 @@ mod tests {
         let original = fixture();
         initialize(&mut c, original.clone(), "{}".into()).unwrap();
         // Recreate the v1 table shape and schema marker, leaving the existing records intact.
-        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE note; DROP TABLE calendar; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
+        c.execute_batch("ALTER TABLE placement DROP COLUMN absolute; ALTER TABLE task DROP COLUMN loaf_id; ALTER TABLE task DROP COLUMN parent_id; ALTER TABLE task DROP COLUMN repeat; ALTER TABLE task DROP COLUMN due_time; ALTER TABLE task DROP COLUMN difficulty; ALTER TABLE task DROP COLUMN xp_override; DROP TABLE note_attachment; DROP TABLE note; DROP TABLE calendar; DROP TABLE progression; DROP TABLE loaf; DROP TABLE hidden_link; DROP TABLE dependency; DROP TABLE inbox_entry; DROP TABLE recipe; PRAGMA user_version=1;")
             .unwrap();
         drop(c);
         assert_eq!(read_existing(&path).unwrap().unwrap().snapshot, original);
@@ -1132,7 +1212,7 @@ mod tests {
         let mut c=open(&path).unwrap();
         let original=fixture();
         initialize(&mut c,original.clone(),"{}".into()).unwrap();
-        c.execute_batch("DROP TABLE note; DROP TABLE calendar; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=9;").unwrap();
+        c.execute_batch("DROP TABLE note_attachment; DROP TABLE note; DROP TABLE calendar; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=9;").unwrap();
         drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
@@ -1164,7 +1244,7 @@ mod tests {
         let mut original=fixture();
         original.workspace.loaves.push(Loaf{id:"archive".into(),title:"Closed case".into(),created_at:"2026-12-22".into(),keep_on_board:None});
         initialize(&mut c,original.clone(),"{}".into()).unwrap();
-        c.execute_batch("DROP TABLE note; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=10;").unwrap();
+        c.execute_batch("DROP TABLE note_attachment; DROP TABLE note; ALTER TABLE loaf DROP COLUMN keep_on_board; PRAGMA user_version=10;").unwrap();
         drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
@@ -1183,12 +1263,12 @@ mod tests {
         let mut c=open(&path).unwrap();
         let original=fixture();
         initialize(&mut c,original.clone(),"{}".into()).unwrap();
-        c.execute_batch("DROP TABLE note; PRAGMA user_version=11;").unwrap();
+        c.execute_batch("DROP TABLE note_attachment; DROP TABLE note; PRAGMA user_version=11;").unwrap();
         drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,original);
         let mut changed=original.clone();
-        changed.notes.push(Note{id:"n".into(),title:"Case note".into(),body:"**Evidence**".into(),created_at:"2026-12-22".into(),updated_at:"2026-12-22".into(),targets:vec!["a".into()],pinned:true});
+        changed.notes.push(Note{id:"n".into(),title:"Case note".into(),body:"**Evidence**".into(),created_at:"2026-12-22".into(),updated_at:"2026-12-22".into(),targets:vec!["a".into()],pinned:true,attachments:vec![]});
         save(&mut c,1,&changed).unwrap();drop(c);
         let mut c=open(&path).unwrap();
         assert_eq!(load(&mut c).unwrap().unwrap().snapshot,changed);

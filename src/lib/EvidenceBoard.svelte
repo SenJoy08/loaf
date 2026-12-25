@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgencyIcon from "./AgencyIcon.svelte";
   import { onMount } from 'svelte';
   import {deadlineLabel,type Task, type Dependency} from './tasks';
   import type {Note} from './notes';
@@ -251,14 +252,14 @@
       <div class="stage">
       <div class="cork" style:height={layout.height + 'px'} style:width={layout.width + 'px'} style:transform={'translate('+camera.x+'px,'+camera.y+'px) scale('+zoom+')'}>
         {#each roots as root (root.id)}
-        <button type="button" class={["root-folder",{selected:linkStart===root.id||selected===root.id, "closed-loaf":root.closed, "dragging-root":rootDrag?.id===root.id}]} style:left={root.point.x+'px'} style:top={(root.point.y-80)+'px'} onclick={() => rootClick(root.id)} onpointerdown={(e)=>startRoot(e,root.id)} onpointermove={slideRoot} onpointerup={stopRoot} onpointercancel={stopRoot} onlostpointercapture={stopRoot} onkeydown={(e)=>nudgeRoot(e,root.id)} title="Drag the folder and its campaign; click for actions" aria-label={root.title}>
-          <span class="folder-tab">{example ? 'SAMPLE LOAF' : root.id===BASKET_NODE ? 'BREAD BASKET' : 'LOAF'}</span>
+        <button type="button" class={["root-folder",{"basket-root":root.id===BASKET_NODE&&!example,selected:linkStart===root.id||selected===root.id, "closed-loaf":root.closed, "dragging-root":rootDrag?.id===root.id}]} style:left={root.point.x+'px'} style:top={(root.point.y-80)+'px'} onclick={() => rootClick(root.id)} onpointerdown={(e)=>startRoot(e,root.id)} onpointermove={slideRoot} onpointerup={stopRoot} onpointercancel={stopRoot} onlostpointercapture={stopRoot} onkeydown={(e)=>nudgeRoot(e,root.id)} title="Drag the folder and its campaign; click for actions" aria-label={root.title}>
+          {#if root.id!==BASKET_NODE||example}<span class="folder-tab">{example ? 'SAMPLE LOAF' : root.id===BASKET_NODE ? 'BREAD BASKET' : 'LOAF'}</span>
           <span class="root-pin" aria-hidden="true"></span>
-          <div class="root-portrait"><img draggable="false" src={root.id!==BASKET_NODE ? '/assets/characters/doughfather/default-256.webp' : '/assets/characters/detective-loaf/default-256.webp'} alt=""/></div>
+          <div class="root-portrait"><img draggable="false" src={root.id!==BASKET_NODE ? '/assets/characters/doughfather/default-256.webp' : '/assets/characters/detective-loaf/default-256.webp'} alt=""/></div>{:else}<div class="basket-art"><AgencyIcon name="basket"/></div>{/if}
           <div class="root-copy">
             <span class="file-label">{example ? 'Personal campaign · preview' : root.id===BASKET_NODE ? 'Unassigned slices' : 'Personal campaign'}</span>
             <h2>{root.title}</h2>
-            <span>{root.completed} of {root.count} apprehended</span>{#if root.closed}<strong class="loaf-closed-stamp">CASE CLOSED</strong>{/if}
+            <span>{root.id===BASKET_NODE&&!example?`${root.count} active items`:`${root.completed} of ${root.count} apprehended`}</span>{#if root.closed}<strong class="loaf-closed-stamp">CASE CLOSED</strong>{/if}
             <div class="progress" aria-label={root.completed + ' of ' + root.count + ' completed'}><span style:width={root.count ? 100 * root.completed / root.count + '%' : '0%'}></span></div>
           </div>
         </button>
@@ -348,6 +349,8 @@
   .cork{position:absolute;top:0;left:0;transform-origin:top left;cursor:grab;overflow:visible;isolation:isolate}.viewport{background-color:#bc946a;background-image:radial-gradient(ellipse at 14% 33%,#4e2d1c38 .7px,transparent 1.2px),radial-gradient(ellipse at 71% 69%,#f8dcaa66 .8px,transparent 1.5px),radial-gradient(ellipse at 44% 48%,#6f442b30 1px,transparent 1.8px),radial-gradient(ellipse at 61% 17%,#f4d7a13a 1px,transparent 2px),linear-gradient(110deg,#d3ac7d,#b0865f 85%);background-size:7px 9px,11px 7px,13px 11px,17px 19px,100% 100%;background-position:var(--pan-x) var(--pan-y),var(--pan-x) var(--pan-y),var(--pan-x) var(--pan-y),var(--pan-x) var(--pan-y),center;box-shadow:inset 0 0 35px #50321b6b,inset 0 0 5px #4028179c}
   :global(.dark) .board-frame{border-color:#413023}
   .root-folder{touch-action:none;cursor:grab}.root-folder.dragging-root{cursor:grabbing;z-index:9}.loaf-closed-stamp{display:block;color:#526e42;font:bold 12px ui-monospace,monospace;border:2px solid #526e42;transform:rotate(-5deg);width:max-content;padding:2px 5px;margin-top:3px}.closed-loaf{outline:2px solid #6a7846;outline-offset:2px}
+  .basket-root.root-folder,:global(.dark) .basket-root.root-folder{background:#f2dca9;border:2px solid #845b37;border-radius:20px 20px 32px 32px;box-shadow:2px 5px 9px #38241765}
+  .basket-art{width:92px;flex:none;color:#69452b}
   .root-folder.selected{outline:3px solid #ffde98;outline-offset:3px}
   .root-folder{text-align:left;cursor:grab;position:absolute;z-index:3;left:50%;top:39px;transform:translateX(-50%) rotate(-.8deg);width:272px;min-height:119px;background:#e8cc92;color:#3f2b20;display:flex;align-items:center;gap:10px;padding:14px 12px;border:1px solid #ad8048;border-radius:3px 7px 5px 5px;box-shadow:2px 7px 12px #3d281d50,inset 0 1px 1px #ffe9bb}
   .folder-tab{position:absolute;top:-20px;left:-1px;border:1px solid #ad8048;border-bottom:0;border-radius:6px 8px 0 0;background:#e8cc92;padding:5px 15px 3px;font:bold 10px ui-monospace,monospace;letter-spacing:1.1px}

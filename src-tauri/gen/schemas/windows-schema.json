@@ -267,6 +267,24 @@
           "markdownDescription": "Enables the load_workspace command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_note_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-note-link",
+          "markdownDescription": "Enables the open_note_link command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the paste_note_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-paste-note-files",
+          "markdownDescription": "Enables the paste_note_files command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_note_attachment command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-note-attachment",
+          "markdownDescription": "Enables the read_note_attachment command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save_workspace command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save-workspace",
@@ -415,6 +433,24 @@
           "type": "string",
           "const": "deny-load-workspace",
           "markdownDescription": "Denies the load_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_note_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-note-link",
+          "markdownDescription": "Denies the open_note_link command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the paste_note_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-paste-note-files",
+          "markdownDescription": "Denies the paste_note_files command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_note_attachment command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-note-attachment",
+          "markdownDescription": "Denies the read_note_attachment command without any pre-configured scope."
         },
         {
           "description": "Denies the save_workspace command without any pre-configured scope.",

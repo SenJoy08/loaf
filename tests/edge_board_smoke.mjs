@@ -37,6 +37,20 @@ try{
  async function contextAction(label){await js('(()=>{const r=document.querySelector(".viewport").getBoundingClientRect();document.querySelector(".viewport").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:r.x+r.width*(.4+document.querySelectorAll(".evidence").length*.08),clientY:r.y+r.height*.7,button:2}))})()');await wait('!!document.querySelector(".context-menu")');await textButton(label)}
  async function settled(){await wait('!document.querySelector(".saving")')}
  await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/'});
+ // First-run tour is isolated from the real workspace and can be replayed.
+ await wait('!!document.querySelector(".tour-window")');
+ const beforeTour=await js('localStorage.getItem("loaf-repository-v1")');
+ await click('[aria-label="Go to step 2"]');
+ await textButton('Capture example');await wait('document.querySelector(".practice").textContent.includes("Captured for review")');
+ await click('[aria-label="Go to step 3"]');await click('.hierarchy');await click('.hierarchy.indent');await wait('!!document.querySelector(".indent2")');
+ await click('[aria-label="Go to step 6"]');await textButton('Propose plan');await textButton('Approve plan');await wait('document.querySelector(".practice").textContent.includes("Approved")');
+ await click('[aria-label="Go to step 7"]');await textButton('Start practice');await textButton('Pause');
+ await click('[aria-label="Go to step 8"]');await click('.island-pill');await wait('!!document.querySelector(".island-panel")');
+ await click('[aria-label="Go to step 9"]');await textButton('Link to Study chapter 1');
+ await click('[aria-label="Go to step 12"]');await textButton('Start using Loaf');await wait('!document.querySelector(".tour-window")');
+ assert.equal(await js('localStorage.getItem("loaf-repository-v1")'),beforeTour);
+ assert.equal(await js('localStorage.getItem("loaf-walkthrough-v1")'),'seen');
+ await click('[aria-label="Settings"]');await textButton('App walkthrough');await textButton('Skip tour');await click('[aria-label="Today"]');
  await wait('!!document.querySelector(".root-folder")');
  await textButton('+ New Loaf');await input('#task-title','Alpha');await textButton('Create Loaf');await settled();
  await contextAction('+ New Loaf');await input('#task-title','Beta');await textButton('Create Loaf');await settled();
@@ -131,6 +145,15 @@ try{
  await wait(`!!document.querySelector('[aria-label="Beta renamed"]')`);
  await textButton('Delete Loaf');await textButton('Remove folder');await settled();
  await wait('Array.from(document.querySelectorAll(".evidence-body")).some(e=>e.textContent.includes("Beta task"))');
+ await input('.loaf-filter','');
+ await wait(`!document.querySelector('[aria-label="Reopen Daily review"]')`);
+ await click('[aria-label="All Slices"]');
+ await wait(`!document.querySelector('[aria-label="Reopen Daily review"]')`);
+ await click('[aria-label="Archive"]');await input('.loaf-filter','@basket');
+ await wait(`!!document.querySelector('[aria-label="Reopen Daily review"]')`);
+ await click('[aria-label="Investigation Board"]');await input('.loaf-filter','');
+ await wait('!!document.querySelector(".basket-root svg")');
+
  await click('[aria-label="Inbox"]');await wait('!!document.querySelector("#brain-dump")');
  await input('#brain-dump','Review notes @tomorrow 5pm 45m #Alpha\nSubmit next Friday\nBuy notebooks');
  await textButton('Capture batch');await settled();await wait('document.querySelectorAll(".inbox-row").length===1');
@@ -177,7 +200,7 @@ try{
  await writeFile(process.env.LOAF_RECIPE_SCREENSHOT??path.join(os.tmpdir(),'loaf-snake-qa.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
  // XP and reopening use the same persisted task mutation. Restore the award
  // instead of farming XP, and verify the profile and restart.
- const xp=()=>js('Number(document.querySelector(".xp-chip").textContent.match(/(\\d+) XP/)[1])');
+ const xp=()=>js(`Number(document.querySelector('[aria-label="Agency profile"]').title.match(/(\\d+) XP/)[1])`);
  const beforeXp=await xp();
  await click('[aria-label="Complete Step 2-1"]');await settled();assert.equal(await xp(),beforeXp+30);
  await click('[aria-label="Reopen Step 2-1"]');await settled();assert.equal(await xp(),beforeXp);
@@ -273,6 +296,12 @@ try{
  await click('[aria-label="Notes"]');await textButton('+ New note');
  await input('[aria-label="Note title"]','QA field research');
  await input('[aria-label="Note body"]','# Findings\n**Important** <img src=x onerror=alert(1)>\n[Reference](https://example.com)');
+ await js(`document.querySelector('[aria-label="Note body"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))`);
+ await wait('!!document.querySelector(".note-menu")');await textButton('Cancel');
+ await js(`(()=>{const d=new DataTransfer();d.items.add(new File(['abc'],'qa.pdf',{type:'application/pdf'}));document.querySelector('[aria-label="Note body"]').dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))})()`);
+ await wait('document.querySelector(".files")?.textContent.includes("qa.pdf")');
+ const selectableIds=await js(`Array.from(document.querySelector('[aria-label="Link to case"]').options).map(o=>o.value)`);
+ for(const t of notesBefore.workspace.tasks.filter(t=>t.completed))assert.ok(!selectableIds.includes(t.id),'completed task offered for note assignment');
  const linkedId=notesBefore.workspace.tasks.find(t=>t.title==='Independent').id;
  await input('[aria-label="Link to case"]',linkedId);await textButton('Link case');
  await click('.note-editor input[type=checkbox]');await textButton('Preview');
@@ -280,7 +309,7 @@ try{
  assert.equal(await js('document.querySelectorAll(".preview img").length'),0);
  assert.ok(await js('document.querySelector(".preview").textContent.includes("https://example.com")'));
  await textButton('Save note');await settled();await wait('!!document.querySelector(".note-sheet")');
- const note= (await readSnapshot()).notes.find(n=>n.title==='QA field research');assert.ok(note.pinned);assert.deepEqual(note.targets,[linkedId]);
+ const note= (await readSnapshot()).notes.find(n=>n.title==='QA field research');assert.ok(note.pinned);assert.deepEqual(note.targets,[linkedId]);assert.equal(note.attachments[0].name,"qa.pdf");assert.equal(await js('Object.values(JSON.parse(localStorage.getItem("loaf-repository-v1")).attachmentData)[0]'),"YWJj");
  assert.deepEqual((await readSnapshot()).workspace,notesBefore.workspace);
  await input('[aria-label="Search notes"]','no matching text');await wait('!document.querySelector(".note-sheet")');
  await input('[aria-label="Search notes"]','Independent');await wait('!!document.querySelector(".note-sheet")');

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-note-link"
+description = "Enables the open_note_link command without any pre-configured scope."
+commands.allow = ["open_note_link"]
+
+[[permission]]
+identifier = "deny-open-note-link"
+description = "Denies the open_note_link command without any pre-configured scope."
+commands.deny = ["open_note_link"]
